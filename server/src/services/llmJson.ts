@@ -11,6 +11,8 @@ interface GenerateJsonOptions<S extends ZodTypeAny> {
   schema: S;
   temperature?: number;
   onChunk?: GenerateOptions["onChunk"];
+  /** Called when the first attempt failed validation and a retry begins. */
+  onRetry?: () => void;
   signal?: AbortSignal;
 }
 
@@ -24,6 +26,7 @@ export async function generateJson<S extends ZodTypeAny>(
   let lastError: unknown;
 
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) opts.onRetry?.();
     const prompt =
       attempt === 0
         ? opts.prompt
@@ -43,6 +46,10 @@ export async function generateJson<S extends ZodTypeAny>(
       return opts.schema.parse(parseLlmJson(raw));
     } catch (err) {
       lastError = err;
+      console.error(
+        `[llmJson] attempt ${attempt + 1} failed validation: ${describeError(err)}\n` +
+          `[llmJson] raw output (truncated): ${raw.slice(0, 500)}`,
+      );
     }
   }
 

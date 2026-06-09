@@ -7,6 +7,7 @@ import { applicationsRouter } from "./routes/applications";
 import { jobsRouter } from "./routes/jobs";
 import { profilesRouter } from "./routes/profiles";
 import { systemRouter } from "./routes/system";
+import { tailorRouter } from "./routes/tailor";
 
 export function createApp() {
   const app = express();
@@ -19,6 +20,7 @@ export function createApp() {
   app.use("/api/jobs", jobsRouter);
   app.use("/api/applications", applicationsRouter);
   app.use("/api/answers", answersRouter);
+  app.use("/api/tailor", tailorRouter);
 
   app.use(errorHandler);
   return app;

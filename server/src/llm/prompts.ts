@@ -54,10 +54,12 @@ Write a concise, specific cover letter (250-350 words) connecting the candidate'
   };
 }
 
-export function screeningAnswersPrompt(
+// One question per generation: small local models reliably answer a single
+// question in plain text, while "answer all N as a JSON array" degrades fast.
+export function screeningAnswerPrompt(
   jobDescription: string,
   profile: unknown,
-  questions: string[],
+  question: string,
 ): PromptParts {
   return {
     system: WRITING_SYSTEM_PROMPT,
@@ -67,10 +69,10 @@ ${jobDescription}
 Candidate profile:
 ${asJson(profile)}
 
-Questions:
-${questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}
+Screening question:
+${question}
 
-Answer each screening question in the candidate's voice using only real details from the profile. Keep answers tight. Return JSON: [{ "question": "...", "answer": "..." }]. JSON only.`,
+Answer the screening question in the candidate's voice using only real details from the profile. Keep it tight: two to five sentences. Plain text only — no JSON, no markdown, no preamble.`,
   };
 }
 
