@@ -46,6 +46,26 @@ automation / autofill is Phase 2 and out of scope.
 - API-first: every feature is reachable through `/api/*` so the Phase 2 Manifest V3
   extension can consume the same endpoints.
 
+## Hard-won implementation notes
+
+- **SSE + Express:** detect client disconnect with `res.on("close")` guarded by
+  `!res.writableEnded`. `req.on("close")` fires as soon as the request body is
+  consumed and will abort generation instantly.
+- **Tailored resumes are sanitized, not trusted** (`sanitizeTailoredResume` in
+  `tailoringService.ts`): the model only contributes work-entry order and rewritten
+  highlight bullets; all other fields are restored from the profile, fabricated
+  entries are dropped, and bullets introducing numbers absent from the profile are
+  discarded. Never bypass this when touching the resume part.
+- **Small local models need explicit JSON shapes.** The import prompt embeds the
+  exact JSON Resume field skeleton; without it models invent field names. Screening
+  answers are generated one question per call as plain text — a combined JSON-array
+  prompt degrades badly below ~7B.
+- **LLM-facing Zod schemas are tolerant on purpose** (nullish arrays → `[]`,
+  string locations → `{ address }`), but `importedResumeSchema` requires at least
+  one real section so junk can't pass as an empty-but-valid resume.
+- `generateJson()` logs raw model output on validation failure — keep that; it is
+  the only way to debug shape drift across models.
+
 ## Code style
 
 - TypeScript everywhere, strict mode. Small readable functions. No premature
