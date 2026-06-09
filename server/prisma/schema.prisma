@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String           @id @default(cuid())
+  email     String           @unique
+  name      String?
+  profiles  MasterProfile[]
+  jobs      JobDescription[]
+  answers   SavedAnswer[]
+  createdAt DateTime         @default(now())
+}
+
+model MasterProfile {
+  id           String                @id @default(cuid())
+  userId       String
+  user         User                  @relation(fields: [userId], references: [id])
+  label        String
+  data         Json
+  isDefault    Boolean               @default(false)
+  applications TailoredApplication[]
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+}
+
+model JobDescription {
+  id           String                @id @default(cuid())
+  userId       String
+  user         User                  @relation(fields: [userId], references: [id])
+  title        String
+  company      String?
+  rawText      String                @db.Text
+  parsed       Json?
+  sourceUrl    String?
+  applications TailoredApplication[]
+  createdAt    DateTime              @default(now())
+}
+
+model TailoredApplication {
+  id               String         @id @default(cuid())
+  userId           String
+  profileId        String
+  profile          MasterProfile  @relation(fields: [profileId], references: [id])
+  jobDescriptionId String
+  jobDescription   JobDescription @relation(fields: [jobDescriptionId], references: [id])
+  tailoredResume   Json?
+  coverLetter      String?        @db.Text
+  screeningAnswers Json?
+  matchReport      Json?
+  modelUsed        String?
+  status           String         @default("draft")
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+}
+
+model SavedAnswer {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  question  String   @db.Text
+  answer    String   @db.Text
+  tags      String[]
+  createdAt DateTime @default(now())
+}
+
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
