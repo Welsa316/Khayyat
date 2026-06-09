@@ -5,6 +5,16 @@ export const router = createRouter({
   routes: [
     { path: "/", name: "dashboard", component: () => import("../views/DashboardView.vue") },
     { path: "/profiles", name: "profiles", component: () => import("../views/ProfilesView.vue") },
+    {
+      path: "/profiles/new",
+      name: "profile-new",
+      component: () => import("../views/ProfileEditView.vue"),
+    },
+    {
+      path: "/profiles/:id",
+      name: "profile-edit",
+      component: () => import("../views/ProfileEditView.vue"),
+    },
     { path: "/jobs", name: "jobs", component: () => import("../views/JobsView.vue") },
     { path: "/tailor", name: "tailor", component: () => import("../views/TailorView.vue") },
     {

@@ -21,7 +21,7 @@ const navItems = [
           خ
         </div>
         <div>
-          <p class="text-sm font-semibold tracking-tight text-stone-900">Khayyat</p>
+          <p class="font-display text-sm font-semibold tracking-tight text-stone-900">Khayyat</p>
           <p class="text-xs text-stone-500">Resume tailor</p>
         </div>
       </div>

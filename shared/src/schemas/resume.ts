@@ -6,7 +6,7 @@ import { z } from "zod";
 
 const dateString = z.string();
 
-export const resumeLocationSchema = z
+const resumeLocationObjectSchema = z
   .object({
     address: z.string().optional(),
     postalCode: z.string().optional(),
@@ -15,6 +15,12 @@ export const resumeLocationSchema = z
     region: z.string().optional(),
   })
   .passthrough();
+
+// LLMs sometimes emit location as a plain string ("Amman, Jordan") — accept it.
+export const resumeLocationSchema = z.preprocess(
+  (value) => (typeof value === "string" ? { address: value } : value),
+  resumeLocationObjectSchema,
+);
 
 export const resumeProfileLinkSchema = z
   .object({
@@ -137,6 +143,30 @@ export const jsonResumeSchema = z
     projects: z.array(resumeProjectSchema).optional(),
   })
   .passthrough();
+
+const RESUME_SECTION_KEYS = [
+  "basics",
+  "work",
+  "volunteer",
+  "education",
+  "awards",
+  "certificates",
+  "skills",
+  "languages",
+  "projects",
+] as const;
+
+// Stricter contract for LLM imports: jsonResumeSchema alone would accept any
+// object (every section is optional), letting a weak model's junk through.
+export const importedResumeSchema = jsonResumeSchema.refine(
+  (resume) =>
+    RESUME_SECTION_KEYS.some((key) => {
+      const value = resume[key];
+      if (Array.isArray(value)) return value.length > 0;
+      return value !== undefined && value !== null && Object.keys(value).length > 0;
+    }),
+  { message: "No recognizable JSON Resume sections (basics, work, education, …) found" },
+);
 
 export type JsonResume = z.infer<typeof jsonResumeSchema>;
 export type ResumeWork = z.infer<typeof resumeWorkSchema>;

@@ -10,6 +10,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/fraunces": "^5.2.9",
+    "@fontsource/ibm-plex-sans": "^5.2.8",
     "@khayyat/shared": "*",
     "pinia": "^3.0.0",
     "vue": "^3.5.13",
