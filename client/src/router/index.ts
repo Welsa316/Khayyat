@@ -16,6 +16,8 @@ export const router = createRouter({
       component: () => import("../views/ProfileEditView.vue"),
     },
     { path: "/jobs", name: "jobs", component: () => import("../views/JobsView.vue") },
+    { path: "/jobs/new", name: "job-new", component: () => import("../views/JobNewView.vue") },
+    { path: "/jobs/:id", name: "job-detail", component: () => import("../views/JobDetailView.vue") },
     { path: "/tailor", name: "tailor", component: () => import("../views/TailorView.vue") },
     {
       path: "/applications",
