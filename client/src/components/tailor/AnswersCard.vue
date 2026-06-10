@@ -15,7 +15,11 @@ async function saveToLibrary(answer: ScreeningAnswer) {
 
 <template>
   <div class="flex flex-col gap-4">
-    <div v-for="(answer, index) in answers" :key="index">
+    <p class="text-xs text-stone-400">
+      Free text — not mechanically fact-checked like the resume. Verify every claim before
+      submitting.
+    </p>
+    <div v-for="answer in answers" :key="answer.question">
       <div class="flex items-baseline justify-between gap-3">
         <p class="text-sm font-medium text-stone-800">{{ answer.question }}</p>
         <button

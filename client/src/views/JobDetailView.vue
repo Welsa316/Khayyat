@@ -88,7 +88,7 @@ const parsedSections = [
               v-if="(job.parsed[section.key] ?? []).length"
               class="flex list-disc flex-col gap-1.5 pl-4 text-sm text-stone-700"
             >
-              <li v-for="(item, i) in job.parsed[section.key]" :key="i">{{ item }}</li>
+              <li v-for="item in job.parsed[section.key]" :key="item">{{ item }}</li>
             </ul>
             <p v-else class="text-sm text-stone-400">Nothing extracted.</p>
           </SectionCard>

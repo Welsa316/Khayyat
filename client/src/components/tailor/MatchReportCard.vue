@@ -63,7 +63,7 @@ const ringStyle = computed(() => {
       <div v-if="report.gaps.length" class="mt-3">
         <h3 class="text-[11px] font-semibold tracking-wide text-stone-500 uppercase">Gaps</h3>
         <ul class="mt-1.5 flex list-disc flex-col gap-1 pl-4 text-sm text-stone-700">
-          <li v-for="(gap, i) in report.gaps" :key="i">{{ gap }}</li>
+          <li v-for="gap in report.gaps" :key="gap">{{ gap }}</li>
         </ul>
       </div>
 
@@ -72,7 +72,7 @@ const ringStyle = computed(() => {
           Honest improvements
         </h3>
         <ul class="mt-1.5 flex list-disc flex-col gap-1 pl-4 text-sm text-stone-700">
-          <li v-for="(s, i) in report.suggestions" :key="i">{{ s }}</li>
+          <li v-for="s in report.suggestions" :key="s">{{ s }}</li>
         </ul>
       </div>
     </div>

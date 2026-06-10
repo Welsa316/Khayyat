@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useProfilesStore } from "../../stores/profiles";
 
 const emit = defineEmits<{
@@ -9,6 +9,43 @@ const emit = defineEmits<{
 
 const profiles = useProfilesStore();
 const rawText = ref("");
+const dialogEl = ref<HTMLElement | null>(null);
+const textareaEl = ref<HTMLTextAreaElement | null>(null);
+let previouslyFocused: HTMLElement | null = null;
+
+onMounted(() => {
+  previouslyFocused = document.activeElement as HTMLElement | null;
+  textareaEl.value?.focus();
+  document.addEventListener("keydown", onKeydown);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onKeydown);
+  previouslyFocused?.focus();
+});
+
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && !profiles.importing) {
+    emit("close");
+    return;
+  }
+  // Minimal focus trap: keep Tab cycling inside the dialog.
+  if (event.key === "Tab" && dialogEl.value) {
+    const focusable = dialogEl.value.querySelectorAll<HTMLElement>(
+      'button, textarea, input, [tabindex]:not([tabindex="-1"])',
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first?.focus();
+    }
+  }
+}
 
 async function runImport() {
   const ok = await profiles.importResume(rawText.value);
@@ -21,7 +58,13 @@ async function runImport() {
     class="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/40 p-6"
     @click.self="emit('close')"
   >
-    <div class="w-full max-w-2xl rounded-xl bg-white p-6 shadow-2xl">
+    <div
+      ref="dialogEl"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Import from resume"
+      class="w-full max-w-2xl rounded-xl bg-white p-6 shadow-2xl"
+    >
       <div class="flex items-start justify-between">
         <div>
           <h2 class="font-display text-lg font-semibold">Import from resume</h2>
@@ -40,6 +83,7 @@ async function runImport() {
       </div>
 
       <textarea
+        ref="textareaEl"
         v-model="rawText"
         :rows="12"
         :disabled="profiles.importing"

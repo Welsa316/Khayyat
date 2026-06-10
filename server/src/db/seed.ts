@@ -4,15 +4,20 @@ import { prisma } from "./client";
 // schema stays ready for multi-user and the Phase 2 extension.
 const DEFAULT_USER_EMAIL = "local@khayyat.local";
 
-let cachedUserId: string | null = null;
+// Promise cache so concurrent cold-start callers share one upsert.
+let userIdPromise: Promise<string> | null = null;
 
-export async function getDefaultUserId(): Promise<string> {
-  if (cachedUserId) return cachedUserId;
-  const user = await prisma.user.upsert({
-    where: { email: DEFAULT_USER_EMAIL },
-    create: { email: DEFAULT_USER_EMAIL, name: "Local user" },
-    update: {},
-  });
-  cachedUserId = user.id;
-  return user.id;
+export function getDefaultUserId(): Promise<string> {
+  userIdPromise ??= prisma.user
+    .upsert({
+      where: { email: DEFAULT_USER_EMAIL },
+      create: { email: DEFAULT_USER_EMAIL, name: "Local user" },
+      update: {},
+    })
+    .then((user) => user.id)
+    .catch((err) => {
+      userIdPromise = null;
+      throw err;
+    });
+  return userIdPromise;
 }

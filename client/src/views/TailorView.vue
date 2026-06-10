@@ -199,7 +199,7 @@ function togglePart(part: TailorPart) {
                 Requirements
               </h3>
               <ul class="mt-1.5 flex list-disc flex-col gap-1 pl-4 text-xs text-stone-600">
-                <li v-for="(r, i) in selectedJob.parsed.requirements" :key="i">{{ r }}</li>
+                <li v-for="r in selectedJob.parsed.requirements" :key="r">{{ r }}</li>
               </ul>
             </div>
           </template>
@@ -280,9 +280,15 @@ function togglePart(part: TailorPart) {
                 :readonly="tailor.parts.coverLetter.status === 'generating'"
                 class="w-full rounded-md border border-stone-200 bg-stone-50 px-4 py-3 text-sm leading-relaxed focus:border-accent-500 focus:bg-white focus:ring-1 focus:ring-accent-500 focus:outline-none"
               />
-              <p class="mt-1 text-right text-[11px] text-stone-400">
-                {{ tailor.coverLetter.split(/\s+/).filter(Boolean).length }} words
-              </p>
+              <div class="mt-1 flex items-baseline justify-between gap-4">
+                <p class="text-[11px] text-stone-400">
+                  Free text — unlike the resume, this is not mechanically fact-checked. Read it
+                  before sending.
+                </p>
+                <p class="shrink-0 text-[11px] text-stone-400">
+                  {{ tailor.coverLetter.split(/\s+/).filter(Boolean).length }} words
+                </p>
+              </div>
             </div>
             <p v-else class="text-sm text-stone-400">Not generated yet.</p>
           </OutputSection>

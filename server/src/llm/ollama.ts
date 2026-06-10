@@ -64,7 +64,7 @@ export class OllamaProvider implements LLMProvider {
       if (event.error) throw new Error(`Ollama error: ${event.error}`);
       if (event.response) {
         full += event.response;
-        opts.onChunk?.(event.response);
+        if (!opts.signal?.aborted) opts.onChunk?.(event.response);
       }
     };
 

@@ -144,7 +144,11 @@ export const useTailorStore = defineStore("tailor", {
         this.parts[part] = { status: "pending", buffer: "", error: null };
       }
 
+      // A stray previous stream (rapid generate→generate) must not keep
+      // writing into the fresh part buffers.
+      abortController?.abort();
       abortController = new AbortController();
+      const thisRun = abortController;
       try {
         await postSse(
           "/tailor",
@@ -155,8 +159,10 @@ export const useTailorStore = defineStore("tailor", {
             questions: this.questions,
             applicationId: this.applicationId ?? undefined,
           },
-          (event) => this.handleEvent(event.event, event.data),
-          abortController.signal,
+          (event) => {
+            if (!thisRun.signal.aborted) this.handleEvent(event.event, event.data);
+          },
+          thisRun.signal,
         );
       } catch (err) {
         if (!(err instanceof DOMException && err.name === "AbortError")) {
@@ -165,7 +171,7 @@ export const useTailorStore = defineStore("tailor", {
         }
       } finally {
         this.generating = false;
-        abortController = null;
+        if (abortController === thisRun) abortController = null;
         for (const part of PART_KEYS) {
           if (this.parts[part].status === "pending" || this.parts[part].status === "generating") {
             this.parts[part].status = "idle";

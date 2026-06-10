@@ -8,6 +8,7 @@ import type { ApplicationStatus } from "../schemas/api";
 
 export interface ProfileDto {
   id: string;
+  userId: string;
   label: string;
   data: JsonResume;
   isDefault: boolean;
@@ -17,6 +18,7 @@ export interface ProfileDto {
 
 export interface JobDto {
   id: string;
+  userId: string;
   title: string;
   company: string | null;
   rawText: string;
@@ -27,6 +29,7 @@ export interface JobDto {
 
 export interface ApplicationDto {
   id: string;
+  userId: string;
   profileId: string;
   jobDescriptionId: string;
   tailoredResume: JsonResume | null;
@@ -43,6 +46,7 @@ export interface ApplicationDto {
 
 export interface SavedAnswerDto {
   id: string;
+  userId: string;
   question: string;
   answer: string;
   tags: string[];
