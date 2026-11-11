@@ -69,6 +69,20 @@ describe("job ingestion and dedupe", () => {
     expect(qa.closed_at).not.toBeNull();
   });
 
+  it("never merges two postings' pay column by column", async () => {
+    await ingest(output(sourceA, [posting({ salary: { min: 120000, max: null, currency: "USD", period: "year", text: null } })]));
+    await ingest(output(sourceB, [posting({ adapter: "lever", sourceJobId: "x", sourceUrl: "https://jobs.lever.co/acme/x", salary: { min: 45, max: 55, currency: "USD", period: "hour", text: null } })]));
+    const job = (await db.query(`SELECT salary_min, salary_max, salary_period FROM jobs`)).rows[0];
+    expect(job).toEqual({ salary_min: 120000, salary_max: null, salary_period: "year" });
+  });
+
+  it("re-screens a job no agent has touched when the rules change", async () => {
+    await ingest(output(sourceA, [posting()], false));
+    expect((await db.query(`SELECT pipeline_status FROM jobs`)).rows[0].pipeline_status).toBe("prescreen_rejected");
+    await ingest(output(sourceA, [posting()], true));
+    expect((await db.query(`SELECT pipeline_status FROM jobs`)).rows[0].pipeline_status).toBe("awaiting_triage");
+  });
+
   it("stores pre-screen rejects as filtered, not as work", async () => {
     const result = await ingest(output(sourceA, [posting()], false));
     expect(result.newEligibleJobIds).toHaveLength(0);

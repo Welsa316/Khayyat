@@ -59,6 +59,9 @@ async function applyTriage(ctx: CompletionContext, output: z.infer<typeof recrui
     // Ignore ids the agent was not given (hallucinated or mistyped) and duplicates.
     if (!allowed.has(d.jobId) || handled.has(d.jobId)) continue;
     handled.add(d.jobId);
+    // Agent-extracted pay is used only when consistent (min <= max, a period).
+    const hasPay = (d.salaryMin != null || d.salaryMax != null) && d.salaryPeriod != null;
+    const consistentPay = hasPay && (d.salaryMin == null || d.salaryMax == null || d.salaryMin <= d.salaryMax);
     await ctx.client.query(
       `INSERT INTO job_triage_decisions (job_id, task_id, agent_key, decision, reason, interaction_load, health_insurance_mentioned, class_year_gate)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (task_id, job_id) DO NOTHING`,
@@ -72,8 +75,11 @@ async function applyTriage(ctx: CompletionContext, output: z.infer<typeof recrui
          remote_scope = CASE WHEN remote_scope = 'unknown' THEN $4 ELSE remote_scope END,
          remote_restrictions = COALESCE(remote_restrictions, $5),
          employment_type = CASE WHEN employment_type = 'unknown' THEN $6 ELSE employment_type END,
-         salary_min = COALESCE(salary_min, $7), salary_max = COALESCE(salary_max, $8),
-         salary_period = COALESCE(salary_period, $9)
+         -- Fill pay only when the job has none: never mix the parser's figures
+         -- with the agent's (that can invert the range or mix units).
+         salary_min = CASE WHEN salary_min IS NULL AND salary_max IS NULL THEN $7 ELSE salary_min END,
+         salary_max = CASE WHEN salary_min IS NULL AND salary_max IS NULL THEN $8 ELSE salary_max END,
+         salary_period = CASE WHEN salary_min IS NULL AND salary_max IS NULL THEN $9 ELSE salary_period END
        WHERE id = $1 AND pipeline_status = 'awaiting_triage'`,
       [
         d.jobId,
@@ -82,9 +88,9 @@ async function applyTriage(ctx: CompletionContext, output: z.infer<typeof recrui
         d.remoteScope,
         d.remoteRestrictions,
         d.employmentType,
-        d.salaryMin,
-        d.salaryMax,
-        d.salaryMin != null || d.salaryMax != null ? d.salaryPeriod : null,
+        consistentPay ? d.salaryMin : null,
+        consistentPay ? d.salaryMax : null,
+        consistentPay ? d.salaryPeriod : null,
       ],
     );
     await ctx.client.query(`DELETE FROM job_requirements WHERE job_id = $1`, [d.jobId]);

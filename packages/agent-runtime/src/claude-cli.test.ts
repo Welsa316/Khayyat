@@ -29,6 +29,9 @@ process.stdin.on("end", () => {
     case "apikey": init("ANTHROPIC_API_KEY"); setTimeout(() => result({ structured_output: { answer: "billed" } }), 5000); return;
     case "limit": init("none"); out({ type: "result", subtype: "success", is_error: true, result: "You've hit your session limit · resets 3:45pm" }); process.exit(1);
     case "noschema": init("none"); result({}); break;
+    case "nullsource": init(null); result({ structured_output: { answer: "billed?" } }); break;
+    case "noinit": result({ structured_output: { answer: "unverified" } }); break;
+    case "badtoken": out({ type: "result", subtype: "success", is_error: true, result: "Failed to authenticate. API Error: 401 OAuth access token is invalid." }); process.exit(1);
     case "badshape": init("none"); result({ structured_output: { answer: 42 } }); break;
     case "hang": init("none"); setTimeout(() => {}, 60000); return;
   }
@@ -84,6 +87,21 @@ describe("runClaude", () => {
     expect(r.failureKind).toBe("auth_error");
     expect(r.message).toMatch(/bill the paid API/);
     expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  it("fails closed when the auth source is null", async () => {
+    const r = await runClaude(request("nullsource"), runtime());
+    expect(!r.ok && r.failureKind).toBe("auth_error");
+  });
+
+  it("fails closed when no init event proves the auth source", async () => {
+    const r = await runClaude(request("noinit"), runtime());
+    expect(!r.ok && r.failureKind).toBe("auth_error");
+  });
+
+  it("classifies the CLI's real invalid-token message as an auth error", async () => {
+    const r = await runClaude(request("badtoken"), runtime());
+    expect(!r.ok && r.failureKind).toBe("auth_error");
   });
 
   it("classifies usage limits with a reset time", async () => {

@@ -123,6 +123,11 @@ export class Worker {
         await this.sleep(IDLE_POLL_MS);
         continue;
       }
+      if (this.stopping) {
+        // SIGTERM arrived while the claim was in flight: hand it straight back.
+        await this.api.release(task.taskId, task.leaseToken).catch((e) => log(`release failed for ${task!.taskId}`, e));
+        break;
+      }
       const entry: RunningTask = { task, abort: new AbortController(), released: false, done: Promise.resolve() };
       this.running.set(task.taskId, entry);
       entry.done = this.execute(entry).finally(() => {

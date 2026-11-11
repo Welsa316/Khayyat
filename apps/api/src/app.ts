@@ -35,8 +35,9 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
       },
     }),
   );
-  // Discovery batches carry full job descriptions.
-  app.use("/api/worker", express.json({ limit: "15mb" }));
+  // Worker API first: it authenticates the bearer token before parsing its
+  // (up to 15 MB) bodies, so unauthenticated clients cannot force big parses.
+  app.use("/api/worker", workerRouter(db, orchestrator, config.APP_TIMEZONE));
   app.use("/api/candidate/import", express.json({ limit: "1mb" }));
   app.use(express.json({ limit: "200kb" }));
 
@@ -60,9 +61,11 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
       res.status(429).json({ error: "Too many failed attempts. Try again in 15 minutes." });
       return;
     }
+    // Count the attempt before the (slow) scrypt check, so parallel requests
+    // cannot all pass the limiter before any failure is recorded.
+    limiter.fail(ip);
     const password = typeof req.body?.password === "string" ? req.body.password : "";
     if (!password || !(await verifyPassword(password, config.ADMIN_PASSWORD_HASH))) {
-      limiter.fail(ip);
       res.status(401).json({ error: "Incorrect password." });
       return;
     }
@@ -75,8 +78,7 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
     res.json({ ok: true });
   });
 
-  // ---- Worker API (bearer token) and dashboard API (session cookie)
-  app.use("/api/worker", workerRouter(db, orchestrator, config.APP_TIMEZONE));
+  // ---- Dashboard API (session cookie)
   const user = requireUser(config.SESSION_SECRET);
   app.use("/api", user, jobsRouter(db));
   app.use("/api", user, operationsRouter(db, orchestrator, config.APP_TIMEZONE, VERSION));

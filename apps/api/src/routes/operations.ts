@@ -236,13 +236,14 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
   router.post("/tasks/:id/retry", async (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     const { rowCount } = await db.query(
-      `UPDATE tasks t SET status = 'queued', max_attempts = LEAST(t.attempts + 1, 10), not_before = now(), finished_at = NULL
+      `UPDATE tasks t SET status = 'queued', max_attempts = t.attempts + 1, not_before = now(), finished_at = NULL
          FROM workflow_runs w
-        WHERE t.id = $1 AND w.id = t.workflow_run_id AND w.status = 'running' AND t.status IN ('failed', 'cancelled')`,
+        WHERE t.id = $1 AND w.id = t.workflow_run_id AND w.status = 'running' AND t.status IN ('failed', 'cancelled')
+          AND t.attempts < 10`,
       [id],
     );
     if (!rowCount) {
-      res.status(409).json({ error: "Only failed or cancelled tasks of a run that is still in progress can be retried. Start a new run instead." });
+      res.status(409).json({ error: "Only failed or cancelled tasks of a run still in progress, with fewer than 10 attempts, can be retried. Start a new run instead." });
       return;
     }
     await audit(db, { actorType: "user", action: "task.retry", entityType: "task", entityId: id });
@@ -320,7 +321,8 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
     const { rows } = await db.query(
       `SELECT a.*,
               (SELECT count(*)::int FROM task_executions x WHERE x.agent_key = a.agent_key
-                  AND x.started_at >= (date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1) AND x.status <> 'released') AS runs_today,
+                  AND x.started_at >= (date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1)
+                  AND x.status NOT IN ('released', 'usage_limited', 'auth_error')) AS runs_today,
               (SELECT x.started_at FROM task_executions x WHERE x.agent_key = a.agent_key ORDER BY x.started_at DESC LIMIT 1) AS last_run_at,
               (SELECT x.status FROM task_executions x WHERE x.agent_key = a.agent_key ORDER BY x.started_at DESC LIMIT 1) AS last_run_status
          FROM agent_configs a ORDER BY a.phase, a.group_key, a.display_name`,

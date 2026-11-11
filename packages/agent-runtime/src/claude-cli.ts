@@ -48,12 +48,13 @@ export type ClaudeRunResult =
       execution: ExecutionReport;
     };
 
+// Tolerant on purpose: an init event must never fail to parse (and so skip
+// the auth-source check) because some field is null or newly shaped.
 const initEventSchema = z.object({
   type: z.literal("system"),
   subtype: z.literal("init"),
-  apiKeySource: z.string().optional(),
-  session_id: z.string().optional(),
-  model: z.string().optional(),
+  apiKeySource: z.unknown().optional(),
+  session_id: z.unknown().optional(),
 });
 
 const resultEventSchema = z.object({
@@ -79,7 +80,7 @@ const resultEventSchema = z.object({
 });
 
 const USAGE_LIMIT = /hit your (session|weekly|opus|sonnet|fable|haiku|usage)\s+limit|usage limit reached|claude ai usage limit/i;
-const AUTH_FAILURE = /not logged in|please run \/login|\/login to|invalid api key|authentication[_ ]error|oauth token (has )?(expired|been revoked)|invalid bearer|401 unauthorized/i;
+const AUTH_FAILURE = /not logged in|please run \/login|\/login to|invalid api key|authentication[_ ]error|failed to authenticate|oauth (access )?token (is invalid|has expired|expired|has been revoked)|invalid bearer|api error: 401|401 unauthorized/i;
 
 /** Classify CLI failure text; usage limits pause rather than burn retries. */
 export function classifyFailure(text: string, now = new Date()): { kind: FailureKind; retryAt: string | null; limitScope: string | null } {
@@ -169,6 +170,9 @@ export async function runClaude(req: ClaudeRunRequest, opts: ClaudeRuntimeOption
       let stderr = "";
       let resultEvent: z.infer<typeof resultEventSchema> | null = null;
       let abortReason: { kind: FailureKind; message: string } | null = null;
+      // Fail closed: a run is only accepted after its init event proved the
+      // auth source is the subscription.
+      let authVerified = false;
       let settled = false;
 
       const kill = () => {
@@ -198,10 +202,12 @@ export async function runClaude(req: ClaudeRunRequest, opts: ClaudeRuntimeOption
         }
         const init = initEventSchema.safeParse(event);
         if (init.success) {
-          execution.authSource = init.data.apiKeySource ?? null;
-          execution.sessionId = init.data.session_id ?? null;
-          const source = init.data.apiKeySource ?? "none";
-          if (!opts.allowedAuthSources.includes(source)) {
+          const source = typeof init.data.apiKeySource === "string" ? init.data.apiKeySource : "(missing)";
+          execution.authSource = source;
+          execution.sessionId = typeof init.data.session_id === "string" ? init.data.session_id : null;
+          if (opts.allowedAuthSources.includes(source)) {
+            authVerified = true;
+          } else {
             abortReason = {
               kind: "auth_error",
               message: `Refusing to run: Claude reported auth source "${source}", which is not the subscription login (allowed: ${opts.allowedAuthSources.join(", ")}). This would bill the paid API.`,
@@ -262,6 +268,9 @@ export async function runClaude(req: ClaudeRunRequest, opts: ClaudeRuntimeOption
           const text = errorText || `claude exited with code ${exitCode} and no result event`;
           const c = classifyFailure(text);
           return fail(c.kind, text.slice(0, 2000), c.retryAt, c.limitScope);
+        }
+        if (!authVerified) {
+          return fail("auth_error", "Run finished without an init event proving subscription auth; result refused rather than accepted unverified.");
         }
         if (r.structured_output === undefined) {
           return fail("invalid_output", "Run finished without structured output matching the schema.");

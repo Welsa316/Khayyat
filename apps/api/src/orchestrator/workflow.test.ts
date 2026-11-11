@@ -137,6 +137,21 @@ describe("daily discovery workflow", () => {
     expect((await db.query(`SELECT pipeline_status FROM jobs WHERE id = $1`, [jobId])).rows[0].pipeline_status).toBe("evaluated");
   });
 
+  it("cancels waiting tasks whose agent was disabled, so the run is not wedged", async () => {
+    const runId = (await startWorkflowRun(db, { trigger: "manual", idempotencyKey: "run-w" })).workflowRunId!;
+    const sourceId = (await db.query(`SELECT id FROM discovery_sources WHERE board_token = 'fleetio'`)).rows[0].id;
+    await finish("discovery_fetch", () => ({
+      sources: [{ sourceId, status: "ok", postingCount: 1, relevantCount: 1, error: null, seenSourceJobIds: ["1"] }],
+      postings: [{ sourceId, posting: posting("1", "Software Engineer I"), prescreen: { categoryKey: "software_engineering", score: 80, passed: true, reasons: [] } }],
+    }));
+    await advanceWorkflow(db, runId);
+    expect(await tasksOf(runId, "recruiter_triage")).toHaveLength(1);
+    await db.query(`UPDATE agent_configs SET enabled = false WHERE agent_key = 'recruiter_software_engineering'`);
+    await advanceWorkflow(db, runId);
+    expect((await tasksOf(runId, "recruiter_triage"))[0].status).toBe("cancelled");
+    expect((await db.query(`SELECT stage FROM workflow_runs WHERE id = $1`, [runId])).rows[0].stage).not.toBe("triage");
+  });
+
   it("fires a due schedule exactly once, however often the tick runs", async () => {
     await db.query(`UPDATE schedules SET last_fired_for = now() - interval '2 days'`);
     expect(await fireDueSchedules(db)).toBe(1);

@@ -46,7 +46,11 @@ export async function ingestDiscoveryOutput(client: DbClient, output: DiscoveryO
   for (const { sourceId, posting, prescreen } of output.postings) {
     const employerId = await upsertEmployer(client, posting.employerName);
     await client.query(`UPDATE discovery_sources SET employer_id = $2 WHERE id = $1 AND employer_id IS NULL`, [sourceId, employerId]);
-    const salary = posting.salary;
+    // A range must never be inverted (it would violate the CHECK and abort
+    // the whole batch); swap a reversed pair rather than drop the posting.
+    const raw = posting.salary;
+    const salary =
+      raw && raw.min != null && raw.max != null && raw.min > raw.max ? { ...raw, min: raw.max, max: raw.min } : raw;
     const { rows } = await client.query<{ id: string; inserted: boolean }>(
       `INSERT INTO jobs (
          employer_id, fingerprint, title, normalized_title, category_key, department, employment_type,
@@ -62,11 +66,19 @@ export async function ingestDiscoveryOutput(client: DbClient, output: DiscoveryO
          description_text = EXCLUDED.description_text,
          source_updated_at = GREATEST(jobs.source_updated_at, EXCLUDED.source_updated_at),
          posted_at = LEAST(jobs.posted_at, EXCLUDED.posted_at),
-         salary_min = COALESCE(jobs.salary_min, EXCLUDED.salary_min),
-         salary_max = COALESCE(jobs.salary_max, EXCLUDED.salary_max),
-         salary_period = COALESCE(jobs.salary_period, EXCLUDED.salary_period),
-         salary_currency = COALESCE(jobs.salary_currency, EXCLUDED.salary_currency),
-         salary_text = COALESCE(jobs.salary_text, EXCLUDED.salary_text)
+         -- Pay is one statement: take the new one only when none is stored yet,
+         -- never mix two postings' figures column by column.
+         salary_min = CASE WHEN jobs.salary_min IS NULL AND jobs.salary_max IS NULL THEN EXCLUDED.salary_min ELSE jobs.salary_min END,
+         salary_max = CASE WHEN jobs.salary_min IS NULL AND jobs.salary_max IS NULL THEN EXCLUDED.salary_max ELSE jobs.salary_max END,
+         salary_period = CASE WHEN jobs.salary_min IS NULL AND jobs.salary_max IS NULL THEN EXCLUDED.salary_period ELSE jobs.salary_period END,
+         salary_currency = CASE WHEN jobs.salary_min IS NULL AND jobs.salary_max IS NULL THEN EXCLUDED.salary_currency ELSE jobs.salary_currency END,
+         salary_text = CASE WHEN jobs.salary_min IS NULL AND jobs.salary_max IS NULL THEN EXCLUDED.salary_text ELSE jobs.salary_text END,
+         -- Jobs no agent has touched yet follow the current pre-screen rules,
+         -- so loosening or tightening a rule takes effect on the next fetch.
+         pipeline_status = CASE WHEN jobs.pipeline_status IN ('prescreen_rejected', 'awaiting_triage') THEN EXCLUDED.pipeline_status ELSE jobs.pipeline_status END,
+         category_key = CASE WHEN jobs.pipeline_status IN ('prescreen_rejected', 'awaiting_triage') THEN EXCLUDED.category_key ELSE jobs.category_key END,
+         prescreen_score = CASE WHEN jobs.pipeline_status IN ('prescreen_rejected', 'awaiting_triage') THEN EXCLUDED.prescreen_score ELSE jobs.prescreen_score END,
+         prescreen_reasons = CASE WHEN jobs.pipeline_status IN ('prescreen_rejected', 'awaiting_triage') THEN EXCLUDED.prescreen_reasons ELSE jobs.prescreen_reasons END
        RETURNING id, (xmax = 0) AS inserted`,
       [
         employerId,

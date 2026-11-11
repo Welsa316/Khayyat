@@ -73,6 +73,16 @@ describe("task queue", () => {
     expect(await claimTask(db, claimOpts())).toBeNull(); // daily limit of 2 reached
   });
 
+  it("usage-limited attempts do not spend the agent's daily budget", async () => {
+    await db.query(`UPDATE agent_configs SET daily_run_limit = 1`);
+    const id = await newTask("recruiter_triage", "recruiter");
+    const first = await claimTask(db, claimOpts());
+    await failTask(db, { taskId: id, leaseToken: first!.lease_token, execution, failureKind: "usage_limited", message: "limit", retryAt: null, limitScope: "all" });
+    await db.query(`UPDATE usage_blocks SET blocked_until = now() - interval '1 second'`);
+    await db.query(`UPDATE tasks SET not_before = now() WHERE id = $1`, [id]);
+    expect((await claimTask(db, claimOpts()))?.id).toBe(id);
+  });
+
   it("does not claim a task whose dependency is unfinished", async () => {
     const parent = await newTask("discovery_fetch", null, 0);
     const child = (await createTask(db, { workflowRunId: runId, kind: "discovery_fetch", agentKey: null, input: {}, idempotencyKey: "child", priority: 50, dependsOn: [parent] })).id;

@@ -20,7 +20,7 @@ import {
   type ClaimedTask,
   type ExecutionReport,
 } from "@ra/shared";
-import { Router, type Request, type Response } from "express";
+import express, { Router, type Request, type Response } from "express";
 import { requireWorker } from "../auth/worker-auth.js";
 import { applyTaskResult, OutputRejectedError, validateTaskOutput } from "../orchestrator/apply-results.js";
 import { hydrateTaskInput } from "../orchestrator/hydrate.js";
@@ -43,6 +43,8 @@ function sendLeaseLost(res: Response, err: unknown): boolean {
 export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: string): Router {
   const router = Router();
   router.use(requireWorker(db));
+  // Discovery batches carry full job descriptions; parsed only once authenticated.
+  router.use(express.json({ limit: "15mb" }));
 
   router.post("/heartbeat", async (req, res) => {
     const body = heartbeatRequestSchema.parse(req.body);

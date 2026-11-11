@@ -121,7 +121,7 @@ export async function claimTask(
             AND (t.agent_key IS NULL OR (
               SELECT count(*) FROM task_executions e, day
                WHERE e.agent_key = t.agent_key AND e.started_at >= day.start
-                 AND e.status <> 'released') < a.daily_run_limit)
+                 AND e.status NOT IN ('released', 'usage_limited', 'auth_error')) < a.daily_run_limit)
           ORDER BY t.priority DESC, t.created_at
           LIMIT 1
           FOR UPDATE OF t SKIP LOCKED

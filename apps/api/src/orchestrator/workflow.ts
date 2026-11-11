@@ -100,9 +100,13 @@ function chunked<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+/** An agent can take work only when enabled with a non-zero daily budget. */
 async function agentEnabled(client: DbClient, key: string): Promise<boolean> {
-  const { rows } = await client.query<{ enabled: boolean }>(`SELECT enabled FROM agent_configs WHERE agent_key = $1`, [key]);
-  return rows[0]?.enabled ?? false;
+  const { rows } = await client.query<{ enabled: boolean; daily_run_limit: number }>(
+    `SELECT enabled, daily_run_limit FROM agent_configs WHERE agent_key = $1`,
+    [key],
+  );
+  return Boolean(rows[0]?.enabled && rows[0].daily_run_limit > 0);
 }
 
 /**
@@ -120,6 +124,19 @@ export async function advanceWorkflow(db: Db, runId: string): Promise<void> {
     const settings = await getSettings(client);
     const notes: string[] = Array.isArray(run.summary?.notes) ? (run.summary!.notes as string[]) : [];
     let stage = run.stage;
+
+    // Waiting tasks whose agent was disabled (or given a zero budget) after
+    // they were created can never be claimed; cancel them so the run moves on.
+    const orphaned = await client.query<{ agent_key: string }>(
+      `UPDATE tasks t SET status = 'cancelled', finished_at = now(),
+              last_error = 'Cancelled: its agent was disabled or given a zero daily budget'
+         FROM agent_configs a
+        WHERE t.workflow_run_id = $1 AND t.agent_key = a.agent_key
+          AND t.status IN ('queued', 'deferred') AND (NOT a.enabled OR a.daily_run_limit = 0)
+       RETURNING t.agent_key`,
+      [run.id],
+    );
+    if (orphaned.rows.length) notes.push(`Cancelled ${orphaned.rows.length} task(s) whose agent can no longer run.`);
 
     for (let guard = 0; guard < 5 && stage !== "done"; guard++) {
       const current = await stageTasks(client, run.id, STAGE_KIND[stage]);
@@ -251,8 +268,14 @@ export async function failStalledWorkflows(db: Db): Promise<number> {
     );
     for (const run of rows) {
       await client.query(
+        `UPDATE task_executions SET status = 'failed', finished_at = now(), error_message = 'Cancelled: workflow stalled'
+          WHERE status = 'running'
+            AND id IN (SELECT lease_execution_id FROM tasks WHERE workflow_run_id = $1 AND status = 'leased')`,
+        [run.id],
+      );
+      await client.query(
         `UPDATE tasks SET status = 'cancelled', finished_at = now(), lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL,
-                last_error = 'Cancelled: workflow stalled'
+                lease_execution_id = NULL, last_error = 'Cancelled: workflow stalled'
           WHERE workflow_run_id = $1 AND status IN ('queued', 'deferred', 'leased')`,
         [run.id],
       );
