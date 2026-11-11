@@ -29,7 +29,8 @@ export function toJobListItem(r: any): JobListItemDto {
     workplaceType: r.workplace_type,
     remoteScope: r.remote_scope,
     employmentType: r.employment_type,
-    salaryLabel: r.salary_text ?? formatSalary({ min: r.salary_min, max: r.salary_max, period: r.salary_period, currency: r.salary_currency }),
+    // Compact structured form for lists; the raw posting text is the fallback.
+    salaryLabel: formatSalary({ min: r.salary_min, max: r.salary_max, period: r.salary_period, currency: r.salary_currency }) ?? r.salary_text,
     postedAt: iso(r.posted_at),
     firstSeenAt: iso(r.first_seen_at)!,
     lastSeenAt: iso(r.last_seen_at)!,
