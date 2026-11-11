@@ -22,6 +22,10 @@ process.stdin.on("end", () => {
     case "success": init("none"); result({ structured_output: { answer: "forty-two" } }); break;
     case "env": init("none"); result({ structured_output: { answer: process.env.ANTHROPIC_API_KEY ? "LEAKED" : "clean" } }); break;
     case "args": init("none"); result({ structured_output: { answer: process.argv.slice(2).join(" ") } }); break;
+    case "schemaarg": {
+      const schemaArg = process.argv[process.argv.indexOf("--json-schema") + 1] ?? "";
+      init("none"); result({ structured_output: { answer: schemaArg.includes("$schema") ? "has-$schema" : "clean" } }); break;
+    }
     case "apikey": init("ANTHROPIC_API_KEY"); setTimeout(() => result({ structured_output: { answer: "billed" } }), 5000); return;
     case "limit": init("none"); out({ type: "result", subtype: "success", is_error: true, result: "You've hit your session limit · resets 3:45pm" }); process.exit(1);
     case "noschema": init("none"); result({}); break;
@@ -115,6 +119,11 @@ describe("runAgent", () => {
     expect(ok.ok && ok.output).toEqual({ answer: "forty-two" });
     const bad = await runAgent(agent, config, { scenario: "badshape" }, runtime());
     expect(!bad.ok && bad.failureKind).toBe("invalid_output");
+  });
+
+  it("passes the CLI a schema without a $schema tag (the real CLI rejects draft 2020-12)", async () => {
+    const r = await runAgent(agent, config, { scenario: "schemaarg" }, runtime());
+    expect(r.ok && r.output).toEqual({ answer: "clean" });
   });
 
   it("rejects invalid input before spending a model call", async () => {

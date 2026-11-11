@@ -26,7 +26,9 @@
     "worker:install": "bash scripts/install-worker-launchd.sh",
     "worker:uninstall": "bash scripts/uninstall-worker-launchd.sh",
     "worker:token": "bash scripts/store-claude-token.sh",
-    "build:railway": "npm run build -w @ra/dashboard && npm run build -w @ra/api"
+    "build:railway": "npm run build -w @ra/dashboard && npm run build -w @ra/api",
+    "worker:check-claude": "tsx scripts/check-claude.ts",
+    "agents:verify-schemas": "tsx scripts/verify-agent-schemas.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

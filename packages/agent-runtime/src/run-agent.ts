@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ClaimedAgent } from "@ra/shared";
 import { runClaude, type ClaudeRunResult, type ClaudeRuntimeOptions } from "./claude-cli.js";
+import { toCliJsonSchema } from "./json-schema.js";
 
 /** The parts of an agent definition the runtime needs to execute it. */
 export interface RunnableAgent<I, O> {
@@ -36,7 +37,7 @@ export async function runAgent<I, O>(
       effort: config.effort,
       systemPrompt: agent.systemPrompt,
       userPrompt: agent.buildUserPrompt(input),
-      jsonSchema: z.toJSONSchema(agent.outputSchema, { target: "draft-2020-12" }),
+      jsonSchema: toCliJsonSchema(agent.outputSchema),
       tools: config.tools,
       maxTurns: config.maxTurns,
       timeoutMs: config.timeoutSeconds * 1000,
