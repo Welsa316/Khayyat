@@ -41,6 +41,11 @@ describe("deterministic answer mapping", () => {
     expect(mapStandardAnswer(auth, { facts: noCitizenship, documents })).toBeNull();
   });
 
+  it("answers a citizen's visa question from citizenship, and never treats it as a school question", () => {
+    const visa = q({ label: "Are you currently on a nonimmigrant visa (ex. F-1)? If you are, will you require sponsorship?", type: "select", options: ["Yes", "No"] });
+    expect(mapStandardAnswer(visa, { facts: [...facts, { key: "education.degree", category: "education", subject: "Example University", statement: "B.S.", periodText: null }], documents })).toMatchObject({ value: "No", factKeys: ["work_authorization.citizenship"] });
+  });
+
   it("never answers sensitive questions", () => {
     for (const label of ["What are your salary expectations?", "When can you start?", "Are you willing to relocate?", "Do you hold an active security clearance?", "Have you ever been convicted of a felony?", "I certify that the information is true"]) {
       expect(mapStandardAnswer(q({ label }), { facts, documents })?.status, label).toBe("sensitive");

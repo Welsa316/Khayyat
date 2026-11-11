@@ -188,7 +188,9 @@ export function qaVerdict(deterministic: QaFinding[], review: { verdict: "pass" 
   if (!review) return "failed";
   if (review.verdict === "fail") return "failed";
   if (review.findings.some((f) => f.severity === "blocker")) return "failed";
-  if (review.findings.filter((f) => f.severity === "major").length >= 2) return "failed";
+  // Majors count together: one from the checks and one from the reviewer is two.
+  const majors = [...deterministic, ...review.findings].filter((f) => f.severity === "major").length;
+  if (majors >= 2) return "failed";
   return "passed";
 }
 

@@ -35,8 +35,18 @@ p { margin: 0 0 7pt; }
 .letter .date, .letter .recipient { margin: 0 0 10pt; }
 `;
 
-function page(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
+/** Fit levels for one page: never below 9.75pt text or 0.45in margins. */
+export const RESUME_FIT_LEVELS = [
+  { font: 10.5, line: 1.28, margin: "0.55in 0.6in", gap: 9 },
+  { font: 10.25, line: 1.24, margin: "0.5in 0.55in", gap: 7.5 },
+  { font: 10, line: 1.2, margin: "0.48in 0.5in", gap: 6.5 },
+  { font: 9.75, line: 1.17, margin: "0.45in 0.5in", gap: 5.5 },
+] as const;
+
+function page(title: string, body: string, fit: number = 0): string {
+  const f = RESUME_FIT_LEVELS[Math.max(0, Math.min(fit, RESUME_FIT_LEVELS.length - 1))]!;
+  const fitCss = fit > 0 ? `@page { margin: ${f.margin}; } body { font-size: ${f.font}pt; line-height: ${f.line}; } h2 { font-size: ${f.font}pt; margin-top: ${f.gap}pt; } .entry { margin-bottom: ${Math.max(3, f.gap - 4)}pt; }` : "";
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>${STYLE}${fitCss}</style></head><body>${body}</body></html>`;
 }
 
 function contactHeader(c: ContactBlock): string {
@@ -46,7 +56,7 @@ function contactHeader(c: ContactBlock): string {
 
 const t = (s: string) => escapeHtml(normalizeDashes(s));
 
-export function renderResumeHtml(contact: ContactBlock, r: ResumeContent): string {
+export function renderResumeHtml(contact: ContactBlock, r: ResumeContent, fit = 0): string {
   const sections: string[] = [];
   if (r.summary) sections.push(`<h2>Summary</h2><p>${t(r.summary.text)}</p>`);
   if (r.education.length) {
@@ -90,7 +100,7 @@ export function renderResumeHtml(contact: ContactBlock, r: ResumeContent): strin
   if (r.skills.length) {
     sections.push(`<h2>Skills</h2><div class="skills">${r.skills.map((s) => `<div><span class="org">${t(s.label)}:</span> ${t(s.items.join(", "))}</div>`).join("")}</div>`);
   }
-  return page(`${contact.name} Resume`, contactHeader(contact) + sections.join(""));
+  return page(`${contact.name} Resume`, contactHeader(contact) + sections.join(""), fit);
 }
 
 export function renderCoverLetterHtml(contact: ContactBlock, job: { title: string; employer: string }, letter: NonNullable<CoverLetterContent["letter"]>, date: Date): string {

@@ -138,7 +138,7 @@ export function applicationsRouter(db: Db, orchestrator: Orchestrator): Router {
         approveBrowserPrep: (status === "ready_for_submission" || status === "preparing_application") && !row.browser_prep_approved_at && plan?.inspected === true,
         recordSubmission: status === "ready_for_submission" || status === "submitting" || status === "submission_unverified",
         withdraw: PRE_SUBMISSION.includes(status) || SUBMITTED_STATUSES.includes(status) && status !== "rejected_by_employer",
-        regenerate: status === "documents_ready" || status === "ready_for_submission",
+        regenerate: (status === "documents_ready" || status === "ready_for_submission" || status === "needs_human_action") && docs.rows.length > 0,
         answerQuestions: Boolean(plan?.fields.some((f) => f.status === "needs_human" || f.status === "sensitive" || f.status === "drafted")),
         recordOutcome: SUBMITTED_STATUSES.includes(status) && status !== "submission_unverified",
       },
@@ -256,7 +256,9 @@ export function applicationsRouter(db: Db, orchestrator: Orchestrator): Router {
     await withTransaction(db, async (client) => {
       const { rows } = await client.query<{ status: ApplicationStatus }>(`SELECT status FROM applications WHERE id = $1 FOR UPDATE`, [appId]);
       const status = rows[0]?.status;
-      if (status !== "documents_ready" && status !== "ready_for_submission") throw Object.assign(new Error("Documents can be regenerated once they have passed QA."), { status: 409 });
+      if (status !== "documents_ready" && status !== "ready_for_submission" && status !== "needs_human_action") {
+        throw Object.assign(new Error("Documents can be regenerated once they exist and the application is not mid-step."), { status: 409 });
+      }
       await client.query(
         `UPDATE applications SET document_revisions = document_revisions + 1, form_plan = NULL, browser_result = NULL, browser_prep_approved_at = NULL WHERE id = $1`,
         [appId],
@@ -267,6 +269,9 @@ export function applicationsRouter(db: Db, orchestrator: Orchestrator): Router {
         await transitionApplication(client, { applicationId: appId, to: "generating_documents", actor: "walid", eventType: "regeneration_started" });
         await client.query(`UPDATE human_actions SET status = 'dismissed', resolved_at = now(), resolution_note = 'Regenerating documents' WHERE application_id = $1 AND status = 'open'`, [appId]);
       } else {
+        if (status === "needs_human_action") {
+          await client.query(`UPDATE human_actions SET status = 'dismissed', resolved_at = now(), resolution_note = 'Regenerating documents' WHERE application_id = $1 AND status = 'open'`, [appId]);
+        }
         await transitionApplication(client, { applicationId: appId, to: "generating_documents", actor: "walid", eventType: "regeneration_requested", details: { note } });
       }
     });

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { runAgent, type ClaudeRuntimeOptions } from "@ra/agent-runtime";
 import { getAgentForTask } from "@ra/agents";
-import { deterministicQa, passesDeterministicGate, renderCoverLetterHtml, renderResumeHtml } from "@ra/document-engine";
+import { deterministicQa, passesDeterministicGate, renderCoverLetterHtml, renderResumeHtml, RESUME_FIT_LEVELS } from "@ra/document-engine";
 import {
   browserTaskInputSchema,
   coverLetterInputSchema,
@@ -95,7 +95,11 @@ export async function runTask(task: ClaimedTask, ctx: HandlerContext): Promise<H
       const input = resumeInputSchema.parse(task.input);
       const r = await agent<ResumeContent>(task, input, ctx);
       if (!r.ok) return r;
-      const rendered = await renderPdf(renderResumeHtml(input.contact, r.output));
+      // Tighten type and margins step by step (within readable limits) until it fits one page.
+      let rendered = await renderPdf(renderResumeHtml(input.contact, r.output, 0));
+      for (let fit = 1; rendered.pageCount > 1 && fit < RESUME_FIT_LEVELS.length; fit++) {
+        rendered = await renderPdf(renderResumeHtml(input.contact, r.output, fit));
+      }
       ctx.log(`  resume rendered: ${rendered.pageCount} page(s), ${rendered.extractedText.length} characters extractable`);
       return { ok: true, execution: r.execution, output: { content: r.output, rendered } };
     }

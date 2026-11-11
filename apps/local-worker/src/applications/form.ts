@@ -196,6 +196,9 @@ export function mapStandardAnswer(q: InspectedQuestion, ctx: MappingContext): Ma
   }
   // A U.S. citizen never needs employment visa sponsorship: a certain consequence, not a guess.
   if (/sponsor/.test(label) && citizenship && /u\.?s\.? citizen/i.test(citizenship.statement)) return answer(q, "No", [citizenship.key]);
+  if (/nonimmigrant|on a visa|visa status|\bf-1\b|\bh-1b\b|\bopt\b/.test(label) && citizenship && /u\.?s\.? citizen/i.test(citizenship.statement)) {
+    return answer(q, "No", [citizenship.key]);
+  }
   if (/18 years|at least 18|over the age of 18/.test(label)) {
     const age = ctx.facts.find((f) => /^preference\.age/.test(f.key));
     if (age) return answer(q, "Yes", [age.key]);
@@ -215,7 +218,7 @@ export function mapStandardAnswer(q: InspectedQuestion, ctx: MappingContext): Ma
   }
   const graduation = fact(ctx, "education.graduation");
   if (/graduation|graduate (date|year)/.test(label) && graduation) return answer(q, graduation.statement.replace(/^Graduated\s+/i, ""), [graduation.key]);
-  if (/school|university|college/.test(label) && degree) {
+  if (/^(school|university|college)\b|(which|what|name of (the|your)?) ?(school|university|college)|school (name|attended)/.test(q.label.toLowerCase()) && degree) {
     const school = degree.subject ?? null;
     if (school) return answer(q, school, [degree.key]);
   }

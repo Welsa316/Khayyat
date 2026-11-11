@@ -147,6 +147,12 @@ describe("deterministic document QA", () => {
     expect(blockers(qa({ pages: 3 }))).toContain("length");
   });
 
+  it("counts majors from the checks and the reviewer together", () => {
+    const major = (check: string) => ({ check, severity: "major" as const, document: "resume" as const, location: null, issue: "x", fix: null });
+    expect(qaVerdict([major("length")], { verdict: "pass", findings: [major("faithfulness")] })).toBe("failed");
+    expect(qaVerdict([major("length")], { verdict: "pass", findings: [] })).toBe("passed");
+  });
+
   it("never passes a package without the independent review", () => {
     expect(qaVerdict([], null)).toBe("failed");
     expect(qaVerdict([], { verdict: "pass", findings: [] })).toBe("passed");

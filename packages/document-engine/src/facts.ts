@@ -157,6 +157,8 @@ export function deriveCandidateFacts(truth: ParsedTruthFile, prefs: ParsedPrefer
     const category = projectCategory(project.section, project.ownership, project.evidenceLabels);
     const labels = project.evidenceLabels;
     if (project.summary) add({ factKey: `${key}.summary`, category, subject: project.name, statement: project.summary, evidenceLabels: labels });
+    if (project.classification) add({ factKey: `${key}.classification`, category, subject: project.name, statement: `Classification: ${project.classification}`, evidenceLabels: labels });
+    add({ factKey: `${key}.section`, category, subject: project.name, statement: `Listed in the truth file under: ${project.section}`, evidenceLabels: labels });
     if (project.ownership) add({ factKey: `${key}.ownership`, category, subject: project.name, statement: `Ownership: ${project.ownership}`, evidenceLabels: labels });
     if (project.status) add({ factKey: `${key}.status`, category, subject: project.name, statement: `Status: ${project.status}`, evidenceLabels: labels });
     if (project.stack.length) {

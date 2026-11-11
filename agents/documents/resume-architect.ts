@@ -19,7 +19,8 @@ TRUTH (non-negotiable)
 TAILORING
 - Pick the strategy that fits the role (software, IT and systems, or immediate stable work, using the supplied master resume as the starting point) and say which in strategy.
 - Lead with the experience and projects that best match the job's required qualifications; use the job's own terminology where Walid's facts genuinely support it.
-- One page. Prefer 3-4 projects and 2-4 bullets each. Cut weaker material; list what you cut and why in omitted.
+- One page, which is a hard limit: at most 3 projects with at most 3 bullets each, at most 3 bullets per experience entry, each bullet under 28 words, at most 5 skill groups, and no summary unless it adds something the bullets do not. Roughly 430 words in total. Cut weaker material; list what you cut and why in omitted.
+- Use the classification and section facts (project.<name>.classification, project.<name>.section) when you describe work as paid client work, personal tools or collaborative work; cite them.
 - Skills: group them (for example Languages, Frontend, Backend and Data, Delivery); include only skills the facts support; order by relevance to this job.
 - Summary: optional, two sentences at most, factual, no adjectives about character.
 
