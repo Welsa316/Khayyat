@@ -188,8 +188,8 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
         ),
         applicationsReady: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission' AND NOT is_test`),
         applicationsSubmitted: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL AND NOT is_test`),
-        openHumanActions: await count(`SELECT count(*)::int AS n FROM human_actions WHERE status = 'open'`),
-        highPriorityActions: await count(`SELECT count(*)::int AS n FROM human_actions WHERE status = 'open' AND priority = 'high'`),
+        openHumanActions: await count(`SELECT count(*)::int AS n FROM human_actions h WHERE h.status = 'open' AND NOT EXISTS (SELECT 1 FROM applications ta WHERE ta.id = h.application_id AND ta.is_test)`),
+        highPriorityActions: await count(`SELECT count(*)::int AS n FROM human_actions h WHERE h.status = 'open' AND h.priority = 'high' AND NOT EXISTS (SELECT 1 FROM applications ta WHERE ta.id = h.application_id AND ta.is_test)`),
       },
       funnel7d: {
         inScope: await count(`SELECT count(*)::int AS n FROM jobs WHERE first_seen_at > now() - interval '7 days' AND pipeline_status <> 'prescreen_rejected'`),
