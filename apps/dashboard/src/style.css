@@ -1,0 +1,240 @@
+@import "tailwindcss";
+
+/* Theme is a class on <html>. Every component reads these tokens — nothing
+   hardcodes a color, so both themes stay in parity. Semantic colors are their
+   own tokens and never alias the accent. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f4f3ef;
+  --surface: #ffffff;
+  --surface-2: #eceae4;
+  --surface-3: #e3e0d8;
+  --border: #e1ded6;
+  --border-strong: #c9c5ba;
+  --ink: #16161a;
+  --ink-2: #47474f;
+  --ink-3: #74737b;
+  --accent: #2b47d4;
+  --accent-soft: #e6e9fb;
+  --on-accent: #ffffff;
+  --ok: #157a3b;
+  --ok-soft: #e2f3e7;
+  --warn: #9a5507;
+  --warn-soft: #fbefdc;
+  --danger: #b4231f;
+  --danger-soft: #fbe5e3;
+  --focus: #2b47d4;
+  /* The navigation frame stays dark in both themes. */
+  --frame: #131316;
+  --frame-2: #1d1d21;
+  --frame-ink: #f0efe9;
+  --frame-ink-2: #9d9ca4;
+  --shadow: 0 1px 2px rgb(22 22 26 / 0.06), 0 1px 1px rgb(22 22 26 / 0.04);
+}
+
+.dark {
+  --bg: #0d0d0f;
+  --surface: #151518;
+  --surface-2: #1c1c20;
+  --surface-3: #25252a;
+  --border: #26262b;
+  --border-strong: #34343a;
+  --ink: #ededea;
+  --ink-2: #b5b4b0;
+  --ink-3: #85848b;
+  --accent: #8ea0ff;
+  --accent-soft: #1d2245;
+  --on-accent: #0d0d0f;
+  --ok: #5fd38a;
+  --ok-soft: #12291b;
+  --warn: #f2b75b;
+  --warn-soft: #2e2311;
+  --danger: #ff8a80;
+  --danger-soft: #331716;
+  --focus: #8ea0ff;
+  --frame: #09090a;
+  --frame-2: #141417;
+  /* On near-black, elevation comes from stepped surfaces, not shadows. */
+  --shadow: none;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-frame: var(--frame);
+  --color-frame-2: var(--frame-2);
+  --color-frame-ink: var(--frame-ink);
+  --color-frame-ink-2: var(--frame-ink-2);
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  hyphens: none;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  min-height: 100dvh;
+}
+
+/* Figures align and never wobble as they update. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* One visible, consistent focus treatment for every interactive element. */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2rem;
+  padding: 0 0.8rem;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--surface-2);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.btn-primary:hover {
+  background: color-mix(in oklab, var(--accent) 88%, var(--ink));
+}
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+}
+.btn-quiet:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.btn-danger {
+  color: var(--danger);
+}
+
+.field {
+  height: 2rem;
+  padding: 0 0.6rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  min-width: 0;
+}
+textarea.field {
+  height: auto;
+  padding: 0.5rem 0.6rem;
+}
+
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.table th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.table td {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.table tbody tr.row-link:hover td {
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+/* Rendered markdown from agent reports. */
+.prose-report h2,
+.prose-report h3 {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 1rem 0 0.35rem;
+  color: var(--ink);
+}
+.prose-report h2 { font-size: 15px; }
+.prose-report h3 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-3); }
+.prose-report p { margin: 0.35rem 0; color: var(--ink-2); line-height: 1.6; }
+.prose-report ul,
+.prose-report ol { margin: 0.35rem 0 0.35rem 1.1rem; color: var(--ink-2); line-height: 1.6; }
+.prose-report ul { list-style: disc; }
+.prose-report ol { list-style: decimal; }
+.prose-report strong { color: var(--ink); font-weight: 620; }
+.prose-report code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 0 0.25rem; border-radius: 4px; }
+.prose-report > :first-child { margin-top: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
