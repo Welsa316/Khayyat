@@ -82,7 +82,8 @@ describe("daily discovery workflow", () => {
         workplaceType: "remote", remoteScope: "us", remoteRestrictions: null, employmentType: "full_time",
         salaryMin: null, salaryMax: null, salaryPeriod: null, requiredQualifications: ["JavaScript"], preferredQualifications: [],
         responsibilities: ["Build features"], knockouts: [], benefitsMentioned: ["Medical"], healthInsuranceMentioned: true,
-        interactionLoad: "low", classYearGate: null,
+        interactionLoad: "low", classYearGate: null, yearsExperienceRequired: i === 0 ? null : 5, educationRequired: "Bachelor's in CS",
+        certificationsRequired: [], technologies: ["JavaScript", "Vue"], confidence: "high",
       })),
     }));
     await advanceWorkflow(db, runId);
@@ -98,18 +99,31 @@ describe("daily discovery workflow", () => {
         missingInformation: [{ item: "Benefits eligibility", howToResolve: "Check the benefits page" }],
         interactionLoad: "low", healthBenefits: "confirmed", stability: "good", locationEligibility: "us_remote",
         compensationAssessment: "meets_floor", summary: "Fits.",
+        requirementAssessments: [{ requirement: "JavaScript", kind: "mandatory", status: "confirmed", evidence: "RewardsDesk" }],
+        employerLegitimacy: "verified", credibility: "Credible early-career candidate.",
       })),
     }));
     expect((await db.query(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'shortlisted'`)).rows[0].n).toBe(1);
     expect((await db.query(`SELECT count(*)::int AS n FROM human_actions WHERE kind = 'verify_information'`)).rows[0].n).toBe(1);
 
-    await advanceWorkflow(db, runId);
-    expect(await tasksOf(runId, "daily_report")).toHaveLength(1);
-    await finish("daily_report", () => ({ headline: "One new tier-A role.", summaryMarkdown: "## Needs you\nNothing.", priorities: ["Apply"], risks: [] }));
-    await advanceWorkflow(db, runId);
+    const scored = (await db.query(`SELECT qualification_score, routing, score_breakdown FROM job_evaluations`)).rows[0];
+    expect(scored.routing).toBe("priority");
+    expect(scored.score_breakdown.components).toHaveLength(5);
+    const job = (await db.query(`SELECT technologies, education_required FROM jobs WHERE pipeline_status = 'shortlisted'`)).rows[0];
+    expect(job).toEqual({ technologies: ["JavaScript", "Vue"], education_required: "Bachelor's in CS" });
 
+    // Phase 2: the discovery run ends after the audit; qualified jobs flow
+    // into the application pipeline and the report moves to the briefing.
+    await advanceWorkflow(db, runId);
+    expect(await tasksOf(runId, "daily_report")).toHaveLength(0);
     const run = (await db.query(`SELECT status, stage FROM workflow_runs WHERE id = $1`, [runId])).rows[0];
     expect(run).toEqual({ status: "succeeded", stage: "done" });
+
+    const briefing = await startWorkflowRun(db, { trigger: "manual", idempotencyKey: "brief-1", kind: "daily_briefing" });
+    expect(await tasksOf(briefing.workflowRunId!, "daily_report")).toHaveLength(1);
+    await finish("daily_report", () => ({ headline: "One new priority role.", summaryMarkdown: "## Needs you\nNothing.", priorities: ["Apply"], risks: [] }));
+    await advanceWorkflow(db, briefing.workflowRunId!);
+    expect((await db.query(`SELECT status FROM workflow_runs WHERE id = $1`, [briefing.workflowRunId])).rows[0].status).toBe("succeeded");
     expect((await db.query(`SELECT metrics FROM daily_reports`)).rows[0].metrics).toEqual({ evaluated: 2 });
   });
 
@@ -130,10 +144,12 @@ describe("daily discovery workflow", () => {
         jobId, verdict: "qualified", tier: "S", fitScore: 90, hardDisqualifiers: [], confirmedQualifications: [], transferableQualifications: [],
         preferredQualifications: [], gaps: [], missingInformation: [], interactionLoad: "low", healthBenefits: "unverified",
         stability: "good", locationEligibility: "us_remote", compensationAssessment: "meets_floor", summary: "Model says great.",
+        requirementAssessments: [], employerLegitimacy: "verified", credibility: "",
       }],
     }));
     const ev = (await db.query(`SELECT verdict, model_verdict, tier, guard_adjustments FROM job_evaluations`)).rows[0];
     expect(ev).toMatchObject({ verdict: "excluded", model_verdict: "qualified", tier: null });
+    expect((await db.query(`SELECT routing FROM job_evaluations`)).rows[0].routing).toBe("rejected");
     expect(ev.guard_adjustments.join()).toMatch(/absolute floor/);
     expect((await db.query(`SELECT pipeline_status FROM jobs WHERE id = $1`, [jobId])).rows[0].pipeline_status).toBe("evaluated");
   });
@@ -169,9 +185,59 @@ describe("daily discovery workflow", () => {
   });
 
   it("fires a due schedule exactly once, however often the tick runs", async () => {
-    await db.query(`UPDATE schedules SET last_fired_for = now() - interval '2 days'`);
+    await db.query(`UPDATE schedules SET last_fired_for = now() - interval '2 days' WHERE key = 'daily-discovery'`);
     expect(await fireDueSchedules(db)).toBe(1);
     expect(await fireDueSchedules(db)).toBe(0);
-    expect((await db.query(`SELECT count(*)::int AS n FROM workflow_runs WHERE trigger = 'schedule'`)).rows[0].n).toBe(1);
+    expect((await db.query(`SELECT workflow_kind FROM workflow_runs WHERE trigger = 'schedule'`)).rows).toEqual([{ workflow_kind: "daily_discovery" }]);
+  });
+
+  it("dispatches each schedule to its own kind of work", async () => {
+    await db.query(`UPDATE schedules SET last_fired_for = now() - interval '8 days'`);
+    expect(await fireDueSchedules(db)).toBe(4);
+    const kinds = (await db.query(`SELECT workflow_kind FROM workflow_runs ORDER BY workflow_kind`)).rows.map((r) => r.workflow_kind);
+    expect(kinds).toEqual(["daily_briefing", "daily_discovery", "employer_scouting"]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'schedule.reconciled'`)).rows[0].n).toBe(1);
+    // Scouting fans out one task per enabled recruiter.
+    expect((await db.query(`SELECT count(*)::int AS n FROM tasks WHERE kind = 'employer_scouting'`)).rows[0].n).toBe(4);
+  });
+
+  it("escalates a low-confidence software triage to Opus once, then moves on", async () => {
+    const runId = (await startWorkflowRun(db, { trigger: "manual", idempotencyKey: "run-e" })).workflowRunId!;
+    const sourceId = (await db.query(`SELECT id FROM discovery_sources WHERE board_token = 'fleetio'`)).rows[0].id;
+    await finish("discovery_fetch", () => ({
+      sources: [{ sourceId, status: "ok", postingCount: 1, relevantCount: 1, error: null, seenSourceJobIds: ["7"] }],
+      postings: [{ sourceId, posting: posting("7", "Software Engineer I"), prescreen: { categoryKey: "software_engineering", score: 80, passed: true, reasons: [] } }],
+    }));
+    await advanceWorkflow(db, runId);
+    const triage = (input: { jobIds?: string[] }, decision: "advance" | "reject", confidence: "low" | "high") => ({
+      jobs: input.jobIds!.map((jobId) => ({
+        jobId, decision, reason: "close call", workplaceType: "remote", remoteScope: "us", remoteRestrictions: null, employmentType: "full_time",
+        salaryMin: null, salaryMax: null, salaryPeriod: null, requiredQualifications: ["2+ years"], preferredQualifications: [], responsibilities: [],
+        knockouts: [], benefitsMentioned: [], healthInsuranceMentioned: null, interactionLoad: "low", classYearGate: null,
+        yearsExperienceRequired: 2, educationRequired: null, certificationsRequired: [], technologies: [], confidence,
+      })),
+    });
+    await finish("recruiter_triage", (input) => triage(input, "reject", "low"));
+    await advanceWorkflow(db, runId);
+    const escalation = (await db.query(`SELECT model_override, input FROM tasks WHERE workflow_run_id = $1 AND kind = 'recruiter_triage' AND model_override IS NOT NULL`, [runId])).rows;
+    expect(escalation).toHaveLength(1);
+    expect(escalation[0].model_override).toBe("opus");
+    // The worker is handed the escalation model, not the recruiter's own.
+    const claimed = await claimTask(db, { workerId, kinds: ["recruiter_triage"], leaseSeconds: 60, globalMaxConcurrency: 8, timezone: "America/Chicago" });
+    expect(claimed!.model).toBe("opus");
+    const output = triage(claimed!.input as { jobIds: string[] }, "advance", "high");
+    await completeTask(db, { taskId: claimed!.id, leaseToken: claimed!.lease_token, execution, output, apply: (ctx) => applyTaskResult(ctx, output) });
+    expect((await db.query(`SELECT pipeline_status FROM jobs`)).rows[0].pipeline_status).toBe("awaiting_evaluation");
+    await advanceWorkflow(db, runId);
+    expect(await tasksOf(runId, "eligibility_evaluation")).toHaveLength(1);
+    expect((await db.query(`SELECT count(*)::int AS n FROM tasks WHERE workflow_run_id = $1 AND model_override IS NOT NULL`, [runId])).rows[0].n).toBe(1);
+  });
+
+  it("never hands out a Fable task unless Fable is allowed", async () => {
+    await db.query(`UPDATE agent_configs SET model = 'fable' WHERE agent_key = 'chief_of_staff'`);
+    await startWorkflowRun(db, { trigger: "manual", idempotencyKey: "brief-f", kind: "daily_briefing" });
+    expect(await claimTask(db, { workerId, kinds: ["daily_report"], leaseSeconds: 60, globalMaxConcurrency: 8, timezone: "America/Chicago" })).toBeNull();
+    const allowed = await claimTask(db, { workerId, kinds: ["daily_report"], leaseSeconds: 60, globalMaxConcurrency: 8, timezone: "America/Chicago", allowFable: true });
+    expect(allowed?.model).toBe("fable");
   });
 });

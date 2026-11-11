@@ -12,7 +12,8 @@ import {
 } from "@ra/shared";
 import { z } from "zod";
 import { compensationRulesFor, loadCandidateDossier, loadCandidateSnapshot, loadCategories } from "./context.js";
-import { computeRunMetrics } from "./metrics.js";
+import { hydratePipelineInput } from "./hydrate-pipeline.js";
+import { computeBriefingMetrics, computeRunMetrics } from "./metrics.js";
 
 // Stored task inputs are small references (category + job ids). The full
 // agent input is assembled at claim time from the database, so the agent always
@@ -149,7 +150,10 @@ async function hydrateEvaluation(db: Queryable, raw: unknown): Promise<Eligibili
 
 async function hydrateReport(db: Queryable, raw: unknown, timezone: string): Promise<DailyReportInput> {
   const { workflowRunId } = z.object({ workflowRunId: z.string().uuid() }).parse(raw);
-  return dailyReportInputSchema.parse(await computeRunMetrics(db, workflowRunId, timezone));
+  const kind = (await db.query<{ workflow_kind: string }>(`SELECT workflow_kind FROM workflow_runs WHERE id = $1`, [workflowRunId])).rows[0]?.workflow_kind;
+  return dailyReportInputSchema.parse(
+    kind === "daily_briefing" ? await computeBriefingMetrics(db, workflowRunId, timezone) : await computeRunMetrics(db, workflowRunId, timezone),
+  );
 }
 
 export async function hydrateTaskInput(db: Queryable, kind: TaskKind, stored: unknown, timezone: string): Promise<unknown> {
@@ -162,5 +166,7 @@ export async function hydrateTaskInput(db: Queryable, kind: TaskKind, stored: un
       return hydrateEvaluation(db, stored);
     case "daily_report":
       return hydrateReport(db, stored, timezone);
+    default:
+      return hydratePipelineInput(db, kind, stored);
   }
 }

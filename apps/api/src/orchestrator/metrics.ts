@@ -105,3 +105,50 @@ export async function computeRunMetrics(db: Queryable, runId: string, timezone: 
     })),
   };
 }
+
+/**
+ * The 09:00 briefing: the latest discovery run of the last 24 hours plus the
+ * production line's last 24 hours. Every figure is a count from the database.
+ */
+export async function computeBriefingMetrics(db: Queryable, briefingRunId: string, timezone: string): Promise<DailyReportInput> {
+  const latestDiscovery = (
+    await db.query<{ id: string }>(
+      `SELECT id FROM workflow_runs WHERE workflow_kind = 'daily_discovery' AND created_at > now() - interval '24 hours'
+        ORDER BY created_at DESC LIMIT 1`,
+    )
+  ).rows[0];
+  const base = await computeRunMetrics(db, latestDiscovery?.id ?? briefingRunId, timezone);
+  const briefing = (
+    await db.query<{ report_date: string }>(`SELECT to_char(created_at AT TIME ZONE $2, 'YYYY-MM-DD') AS report_date FROM workflow_runs WHERE id = $1`, [briefingRunId, timezone])
+  ).rows[0];
+  const count = async (sql: string) => (await db.query<{ n: number }>(sql)).rows[0]?.n ?? 0;
+  const since = `now() - interval '24 hours'`;
+  const pipeline: Record<string, number> = {
+    applications_opened_24h: await count(`SELECT count(*)::int AS n FROM applications WHERE created_at > ${since}`),
+    documents_generated_24h: await count(`SELECT count(*)::int AS n FROM document_versions WHERE origin = 'agent_generated' AND created_at > ${since}`),
+    packages_passed_qa_24h: await count(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'passed' AND created_at > ${since}`),
+    packages_failed_qa_24h: await count(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'failed' AND created_at > ${since}`),
+    applications_ready_to_submit: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission'`),
+    applications_blocked: await count(`SELECT count(*)::int AS n FROM applications WHERE status IN ('needs_human_action', 'failed')`),
+    applications_in_preparation: await count(
+      `SELECT count(*)::int AS n FROM applications WHERE status IN ('qualified','researching','generating_documents','qa_pending','documents_ready','queued_for_application','preparing_application')`,
+    ),
+    applications_submitted_verified_24h: await count(
+      `SELECT count(*)::int AS n FROM application_events WHERE to_status = 'submitted' AND created_at > ${since}`,
+    ),
+    applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL`),
+    agent_failures_24h: await count(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed', 'timed_out', 'invalid_output') AND started_at > ${since}`),
+    employer_responses_24h: await count(
+      `SELECT count(*)::int AS n FROM communications WHERE direction = 'inbound' AND classification IN ('interview_invitation','positive_response','rejection','information_request') AND created_at > ${since}`,
+    ),
+  };
+  const failures = await db.query<{ kind: string; last_error: string | null }>(
+    `SELECT kind, last_error FROM tasks WHERE status = 'failed' AND finished_at > ${since} ORDER BY finished_at DESC LIMIT 10`,
+  );
+  return {
+    ...base,
+    reportDate: briefing?.report_date ?? base.reportDate,
+    metrics: { ...(latestDiscovery ? base.metrics : {}), ...pipeline },
+    failures: failures.rows.map((f) => ({ task: f.kind, error: (f.last_error ?? "").slice(0, 300) })),
+  };
+}

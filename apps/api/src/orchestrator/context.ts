@@ -22,6 +22,10 @@ export interface CategoryRow {
   title_include_patterns: string[];
   title_exclude_patterns: string[];
   sort_order: number;
+  preferred_annual_target: number | null;
+  flexible_annual_minimum: number | null;
+  flexible_minimum_requires_benefits: boolean;
+  search_regions: string[];
 }
 
 export async function loadCategories(db: Queryable): Promise<CategoryRow[]> {

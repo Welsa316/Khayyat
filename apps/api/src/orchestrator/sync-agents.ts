@@ -5,7 +5,7 @@ import { z } from "zod";
 
 /**
  * Seed agent_configs from the reviewed definitions. New agents are inserted
- * with their defaults (Phase 2 agents disabled). Existing rows keep the
+ * with their defaults (enabled when they have a task kind). Existing rows keep the
  * dashboard-tuned model, enabled flag and limits; descriptive fields and the
  * definition hash are refreshed so drift is visible.
  */
@@ -37,7 +37,7 @@ export async function syncAgentConfigs(db: Queryable): Promise<void> {
         agent.model,
         agent.fallbackModel,
         agent.effort,
-        agent.phase === 1,
+        agent.taskKind !== null,
         agent.limits.maxConcurrency,
         agent.limits.timeoutSeconds,
         agent.limits.maxTurns,

@@ -4,6 +4,7 @@ import {
   completeTask,
   extendLease,
   failTask,
+  getFlags,
   getSettings,
   LeaseLostError,
   recoverWorkerLeases,
@@ -61,12 +62,14 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
   router.post("/claim", async (req, res) => {
     const { kinds } = claimRequestSchema.parse(req.body);
     const settings = await getSettings(db);
+    const flags = await getFlags(db);
     const task = await claimTask(db, {
       workerId: req.worker!.id,
       kinds,
       leaseSeconds: settings.lease_seconds,
       globalMaxConcurrency: settings.global_max_concurrency,
       timezone,
+      allowFable: flags.allow_fable_unattended,
     });
     if (!task) {
       res.status(204).end();
@@ -115,12 +118,14 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
       agent: agent
         ? {
             key: agent.agent_key,
-            model: agent.model,
+            // An escalation task runs on its own model; everything else on the configured one.
+            model: task.model ?? agent.model,
             fallbackModel: agent.fallback_model,
             effort: agent.effort,
             timeoutSeconds: agent.timeout_seconds,
             maxTurns: agent.max_turns,
             tools: agent.tools,
+            allowFable: flags.allow_fable_unattended,
           }
         : null,
       input,
@@ -204,6 +209,24 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
     } catch (err) {
       if (!sendLeaseLost(res, err)) throw err;
     }
+  });
+
+  // The browser lane attaches the QA-passed PDFs; only documents of an
+  // application with a leased browser task can be fetched.
+  router.get("/documents/:id/pdf", async (req, res) => {
+    const id = taskId(req);
+    const { rows } = await db.query<{ bytes: Buffer }>(
+      `SELECT f.bytes FROM document_files f JOIN document_versions v ON v.id = f.document_version_id
+        WHERE f.document_version_id = $1 AND f.format = 'pdf' AND v.qa_status = 'passed'
+          AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = v.application_id AND t.kind = 'browser_preparation'
+                        AND t.status = 'leased' AND t.lease_worker_id = $2)`,
+      [id, req.worker!.id],
+    );
+    if (!rows[0]) {
+      res.status(404).json({ error: "Document not available to this worker." });
+      return;
+    }
+    res.type("application/pdf").send(rows[0].bytes);
   });
 
   router.post("/recover", async (req, res) => {

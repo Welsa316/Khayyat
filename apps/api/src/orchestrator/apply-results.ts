@@ -1,6 +1,6 @@
 import { RUBRIC_VERSION } from "@ra/agents";
-import { ingestDiscoveryOutput, openHumanAction, type CompletionContext } from "@ra/database";
-import { applyEvaluationGuards, isShortlisted } from "@ra/job-scoring";
+import { getSettings, ingestDiscoveryOutput, openHumanAction, type CompletionContext } from "@ra/database";
+import { applyEvaluationGuards, isShortlisted, scoreQualification } from "@ra/job-scoring";
 import {
   dailyReportOutputSchema,
   discoveryOutputSchema,
@@ -9,23 +9,28 @@ import {
   type TaskKind,
 } from "@ra/shared";
 import { z } from "zod";
+import { applyPipelineResult, PIPELINE_OUTPUT_SCHEMAS } from "./apply-pipeline.js";
 import { loadCategories, primaryCandidateId } from "./context.js";
 
 // Writes each task kind's validated output into the domain tables, inside the
 // transaction that completes the task. Throwing here rolls everything back.
 
-const jobRefInput = z.object({ categoryKey: z.string(), jobIds: z.array(z.string().uuid()) });
+const jobRefInput = z.object({ categoryKey: z.string(), jobIds: z.array(z.string().uuid()), escalation: z.boolean().optional() });
 
 export class OutputRejectedError extends Error {}
 
 /** Parse the worker's output for this kind; a mismatch is an invalid_output failure. */
+const OUTPUT_SCHEMAS: Partial<Record<TaskKind, z.ZodType>> = {
+  discovery_fetch: discoveryOutputSchema,
+  recruiter_triage: recruiterTriageOutputSchema,
+  eligibility_evaluation: eligibilityOutputSchema,
+  daily_report: dailyReportOutputSchema,
+  ...PIPELINE_OUTPUT_SCHEMAS,
+};
+
 export function validateTaskOutput(kind: TaskKind, output: unknown): unknown {
-  const schema = {
-    discovery_fetch: discoveryOutputSchema,
-    recruiter_triage: recruiterTriageOutputSchema,
-    eligibility_evaluation: eligibilityOutputSchema,
-    daily_report: dailyReportOutputSchema,
-  }[kind];
+  const schema = OUTPUT_SCHEMAS[kind];
+  if (!schema) throw new OutputRejectedError(`No output contract for ${kind}`);
   const parsed = schema.safeParse(output);
   if (!parsed.success) {
     throw new OutputRejectedError(
@@ -55,6 +60,9 @@ async function applyTriage(ctx: CompletionContext, output: z.infer<typeof recrui
   const allowed = new Set(ref.jobIds);
   const handled = new Set<string>();
   let advanced = 0;
+  const model = (
+    await ctx.client.query<{ models_used: string[] }>(`SELECT models_used FROM task_executions WHERE id = $1`, [ctx.executionId])
+  ).rows[0]?.models_used.join(", ") || null;
   for (const d of output.jobs) {
     // Ignore ids the agent was not given (hallucinated or mistyped) and duplicates.
     if (!allowed.has(d.jobId) || handled.has(d.jobId)) continue;
@@ -63,9 +71,11 @@ async function applyTriage(ctx: CompletionContext, output: z.infer<typeof recrui
     const hasPay = (d.salaryMin != null || d.salaryMax != null) && d.salaryPeriod != null;
     const consistentPay = hasPay && (d.salaryMin == null || d.salaryMax == null || d.salaryMin <= d.salaryMax);
     await ctx.client.query(
-      `INSERT INTO job_triage_decisions (job_id, task_id, agent_key, decision, reason, interaction_load, health_insurance_mentioned, class_year_gate)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (task_id, job_id) DO NOTHING`,
-      [d.jobId, ctx.task.id, ctx.task.agent_key, d.decision, d.reason, d.interactionLoad, d.healthInsuranceMentioned, d.classYearGate],
+      `INSERT INTO job_triage_decisions (job_id, task_id, agent_key, decision, reason, interaction_load, health_insurance_mentioned,
+                                         class_year_gate, confidence, escalated, model_used)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (task_id, job_id) DO NOTHING`,
+      [d.jobId, ctx.task.id, ctx.task.agent_key, d.decision, d.reason, d.interactionLoad, d.healthInsuranceMentioned, d.classYearGate,
+       d.confidence, Boolean(ref.escalation), model],
     );
     // Fill structured fields the deterministic parser could not, never overwriting facts it already had.
     await ctx.client.query(
@@ -79,8 +89,12 @@ async function applyTriage(ctx: CompletionContext, output: z.infer<typeof recrui
          -- with the agent's (that can invert the range or mix units).
          salary_min = CASE WHEN salary_min IS NULL AND salary_max IS NULL THEN $7 ELSE salary_min END,
          salary_max = CASE WHEN salary_min IS NULL AND salary_max IS NULL THEN $8 ELSE salary_max END,
-         salary_period = CASE WHEN salary_min IS NULL AND salary_max IS NULL THEN $9 ELSE salary_period END
-       WHERE id = $1 AND pipeline_status = 'awaiting_triage'`,
+         salary_period = CASE WHEN salary_min IS NULL AND salary_max IS NULL THEN $9 ELSE salary_period END,
+         experience_years_required = $10,
+         education_required = $11,
+         certifications_required = $12,
+         technologies = $13
+       WHERE id = $1 AND pipeline_status = ANY($14::text[])`,
       [
         d.jobId,
         d.decision === "advance" ? "awaiting_evaluation" : "triage_rejected",
@@ -91,6 +105,12 @@ async function applyTriage(ctx: CompletionContext, output: z.infer<typeof recrui
         consistentPay ? d.salaryMin : null,
         consistentPay ? d.salaryMax : null,
         consistentPay ? d.salaryPeriod : null,
+        d.yearsExperienceRequired,
+        d.educationRequired?.slice(0, 500) ?? null,
+        d.certificationsRequired.map((c) => c.slice(0, 200)),
+        d.technologies.map((t) => t.slice(0, 100)).slice(0, 60),
+        // An escalated (Opus) decision supersedes the first pass.
+        ref.escalation ? ["awaiting_evaluation", "triage_rejected"] : ["awaiting_triage"],
       ],
     );
     await ctx.client.query(`DELETE FROM job_requirements WHERE job_id = $1`, [d.jobId]);
@@ -123,6 +143,7 @@ async function applyEvaluation(ctx: CompletionContext, output: z.infer<typeof el
   if (!category) throw new Error(`Unknown category ${ref.categoryKey}`);
   const allowed = new Set(ref.jobIds);
   const handled = new Set<string>();
+  const settings = await getSettings(ctx.client);
   let shortlisted = 0;
   let guardAdjusted = 0;
 
@@ -130,8 +151,8 @@ async function applyEvaluation(ctx: CompletionContext, output: z.infer<typeof el
     if (!allowed.has(e.jobId) || handled.has(e.jobId)) continue;
     handled.add(e.jobId);
     const job = (
-      await ctx.client.query<{ employment_type: string; salary_min: number | null; salary_max: number | null; salary_period: "hour" | "year" | "month" | "week" | null; title: string }>(
-        `SELECT employment_type, salary_min, salary_max, salary_period, title FROM jobs WHERE id = $1`,
+      await ctx.client.query<{ employment_type: string; salary_min: number | null; salary_max: number | null; salary_period: "hour" | "year" | "month" | "week" | null; title: string; posted_at: Date | null }>(
+        `SELECT employment_type, salary_min, salary_max, salary_period, title, posted_at FROM jobs WHERE id = $1`,
         [e.jobId],
       )
     ).rows[0];
@@ -147,19 +168,42 @@ async function applyEvaluation(ctx: CompletionContext, output: z.infer<typeof el
       },
     );
     if (guarded.adjustments.length) guardAdjusted += 1;
+    const score = scoreQualification(
+      e,
+      guarded.verdict,
+      { salaryMin: job.salary_min, salaryMax: job.salary_max, salaryPeriod: job.salary_period, postedAt: job.posted_at },
+      {
+        weights: {
+          hardQualifications: settings.score_weight_hard_qualifications,
+          skillAlignment: settings.score_weight_skill_alignment,
+          location: settings.score_weight_location,
+          compensation: settings.score_weight_compensation,
+          opportunityQuality: settings.score_weight_opportunity_quality,
+        },
+        thresholds: { priority: settings.score_priority_threshold, secondary: settings.score_secondary_threshold },
+        compensation: {
+          preferredAnnualTarget: category.preferred_annual_target,
+          flexibleAnnualMinimum: category.flexible_annual_minimum,
+          flexibleRequiresBenefits: category.flexible_minimum_requires_benefits,
+        },
+      },
+    );
 
     await ctx.client.query(`UPDATE job_evaluations SET is_current = false WHERE job_id = $1 AND candidate_id = $2 AND is_current`, [e.jobId, candidateId]);
     const { rows } = await ctx.client.query<{ id: string }>(
       `INSERT INTO job_evaluations (job_id, candidate_id, task_id, rubric_version, category_key, verdict, model_verdict, tier, fit_score,
                                     interaction_load, health_benefits, stability, location_eligibility, compensation_assessment,
-                                    guard_adjustments, recommended_master_resume, summary)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                                    guard_adjustments, recommended_master_resume, summary, qualification_score, score_breakdown,
+                                    routing, requirement_assessments, employer_legitimacy, credibility)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
        ON CONFLICT (task_id, job_id) DO UPDATE SET is_current = true
        RETURNING id`,
       [
         e.jobId, candidateId, ctx.task.id, RUBRIC_VERSION, category.key, guarded.verdict, e.verdict, guarded.tier, e.fitScore,
         e.interactionLoad, e.healthBenefits, e.stability, e.locationEligibility, e.compensationAssessment,
-        guarded.adjustments, category.master_resume_label, e.summary,
+        guarded.adjustments, category.master_resume_label, e.summary, score.score,
+        JSON.stringify({ components: score.components, flags: score.flags }), score.routing,
+        JSON.stringify(e.requirementAssessments), e.employerLegitimacy, e.credibility.slice(0, 1000),
       ],
     );
     const evaluationId = rows[0]!.id;
@@ -171,6 +215,9 @@ async function applyEvaluation(ctx: CompletionContext, output: z.infer<typeof el
       ...e.preferredQualifications.map((f) => [f.met ? "preferred_met" : "preferred_missing", f.requirement, f.evidence] as [string, string, string]),
       ...e.gaps.map((f) => ["gap", f.requirement, f.evidence] as [string, string, string]),
       ...e.missingInformation.map((f) => ["missing_information", f.item, f.howToResolve] as [string, string, string]),
+      ...e.requirementAssessments
+        .filter((r) => r.kind === "mandatory" && (r.status === "partial" || r.status === "unverified"))
+        .map((r) => [r.status === "partial" ? "partial_match" : "unverified_requirement", r.requirement, r.evidence] as [string, string, string]),
     ];
     const ordinals = new Map<string, number>();
     for (const [kind, requirement, evidence] of findings) {
@@ -182,7 +229,9 @@ async function applyEvaluation(ctx: CompletionContext, output: z.infer<typeof el
       );
     }
 
-    const onShortlist = isShortlisted(guarded);
+    // Shortlisted means worth an application: qualified or a stretch, and a
+    // priority or secondary score. A hard disqualifier is routed "rejected".
+    const onShortlist = isShortlisted(guarded) && (score.routing === "priority" || score.routing === "secondary");
     if (onShortlist) shortlisted += 1;
     await ctx.client.query(
       `UPDATE jobs SET pipeline_status = $2 WHERE id = $1 AND pipeline_status IN ('awaiting_evaluation', 'evaluated', 'shortlisted')`,
@@ -190,12 +239,12 @@ async function applyEvaluation(ctx: CompletionContext, output: z.infer<typeof el
     );
     // One verification prompt per top-tier role, not per missing fact: an
     // action queue that fires on every job would just be ignored.
-    if (onShortlist && (guarded.tier === "S" || guarded.tier === "A") && e.missingInformation.length > 0) {
+    if (onShortlist && score.routing === "priority" && e.missingInformation.length > 0) {
       await openHumanAction(ctx.client, {
         kind: "verify_information",
         title: `Verify before applying: ${job.title}`,
         detail: e.missingInformation.map((m) => `• ${m.item} — ${m.howToResolve}`).join("\n"),
-        priority: guarded.tier === "S" ? "high" : "normal",
+        priority: score.score >= 90 ? "high" : "normal",
         dedupeKey: `verify:${e.jobId}`,
         jobId: e.jobId,
         taskId: ctx.task.id,
@@ -248,5 +297,7 @@ export async function applyTaskResult(ctx: CompletionContext, output: unknown): 
       return applyEvaluation(ctx, output as z.infer<typeof eligibilityOutputSchema>);
     case "daily_report":
       return applyReport(ctx, output as z.infer<typeof dailyReportOutputSchema>);
+    default:
+      return applyPipelineResult(ctx, output);
   }
 }

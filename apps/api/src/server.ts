@@ -20,7 +20,7 @@ const migrated = await runMigrations(db, migrationsDir);
 if (migrated.applied.length) log(`applied migrations: ${migrated.applied.join(", ")}`);
 await syncAgentConfigs(db);
 
-const orchestrator = startOrchestrator(db, config.ORCHESTRATOR_TICK_SECONDS, log);
+const orchestrator = startOrchestrator(db, config.ORCHESTRATOR_TICK_SECONDS, log, config.APP_TIMEZONE);
 const app = createApp(db, config, orchestrator);
 const server = app.listen(config.PORT, () => log(`listening on :${config.PORT} (${config.NODE_ENV}, schedules in ${config.APP_TIMEZONE})`));
 
