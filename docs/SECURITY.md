@@ -70,6 +70,21 @@ independent; the last two are settings only Walid can change.
   of agent runs.
 - Agents cannot create tasks; only orchestrator code can, under caps.
 
+## Applications, email and the browser (Phase 2)
+
+- Nothing submits an application or sends email. `submitted` requires stored
+  evidence (database trigger); agent drafts can never be marked sent (trigger);
+  there is no email-sending code.
+- Browser preparation runs in a separate Chrome profile per application under
+  `~/Library/Application Support/recruitment-agency/browser-profiles`, never
+  Walid's own browser profile. It needs Walid's approval per application,
+  stops before Submit, and never enters passwords, solves CAPTCHAs or creates
+  accounts.
+- Sensitive questions are never answered automatically; the API clears any
+  such answer a worker sends.
+- Generated PDFs are served only to the signed-in dashboard, and to the worker
+  only while it leases that application's browser task.
+
 ## Discovery compliance
 
 Only public, employer-published job-board APIs (Greenhouse Job Board API, Lever

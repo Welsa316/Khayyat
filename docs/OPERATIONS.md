@@ -106,6 +106,22 @@ crash (30 s throttle) and gets 20 s to release its tasks on stop.
 - **A run stalls for 20 h** (worker offline). It is failed, its open tasks are
   cancelled and a high-priority action is opened.
 
+## The production line (Phase 2)
+
+| Task | How |
+| --- | --- |
+| See every application | Pipeline (Kanban); open a card for documents, QA findings, the form plan and history |
+| Answer form questions | Application page → Form plan; then mark the "questions" action done |
+| Prepare a form in the browser | Application page → "Approve browser preparation" (per application). A Chrome window with the agency's own profile opens on the Mac, fills the verified answers, attaches the PDFs and stops before Submit |
+| Submit | Yourself, in that window or on the employer's site. Then "Record submission" with the confirmation; without evidence it stays "submission unverified" |
+| Change throughput | Settings → `max_new_applications_per_day`; Team → each agent's daily run limit |
+| Fix a wrong fact | Candidate → Verified facts. Packages citing it go back to generation |
+| Import a recruiter email | Communications → paste it; it is classified and linked; drafts are never sent |
+
+The worker needs Google Chrome and poppler (`brew install poppler`) for PDF
+rendering and checks. For tests and demos, `npm start -w @ra/mock-employer`
+serves the local mock employer on port 4600.
+
 ## Local development
 
 ```sh
@@ -113,6 +129,6 @@ createdb recruitment_agency_dev && createdb recruitment_agency_test
 cp .env.example .env            # fill SESSION_SECRET / ADMIN_PASSWORD_HASH, PORT=3100
 npm run dev:api                 # API + orchestrator on :3100
 npm run dev:dashboard           # Vite on :5180, proxies /api
-npm test                        # 65 tests (local Postgres + fake claude binary)
+npm test                        # 136 tests (local Postgres, fake claude binary, headless Chrome)
 npm run typecheck
 ```

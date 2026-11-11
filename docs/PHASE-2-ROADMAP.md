@@ -1,4 +1,6 @@
-# Phase 2 roadmap
+# Phase 2 roadmap (historical)
+
+> Written at the end of Phase 1. Phase 2 is built: see [PHASE-2.md](PHASE-2.md). The current roadmap is [PHASE-3-ROADMAP.md](PHASE-3-ROADMAP.md).
 
 Phase 1 finds, screens and reports. Phase 2 turns the shortlist into submitted
 applications without ever submitting on its own. Ordered by value to the actual

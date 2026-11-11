@@ -109,3 +109,78 @@ agent could wedge a run, and usage-limited attempts spent the daily budget.
    `.railway/railway.ts` before Railway retires `railway.json` on 2026-12-01.
 3. Update Codex (`npm i -g @openai/codex@latest` or the installer you used) so
    audits can be delegated again.
+
+---
+
+<a id="phase-2"></a>
+# Phase 2 results
+
+Recorded 2026-11-11. "Verified in production" means observed on Railway with the
+Mac worker and real agent runs on the subscription (every agent run reported
+`apiKeySource: "none"`). Production runs: discovery `095a1b9f`, briefing
+`0799b75d`.
+
+## Acceptance test (brief §14)
+
+| # | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 | Launch the Mac worker | **Verified in production** | launchd worker reinstalled with the Phase 2 build; heartbeats online |
+| 2 | Trigger the workflow | **Verified in production** | Manual discovery run (same path as the 06:00 schedule) |
+| 3 | Two or more specialized recruiters | **Verified in production** | Software Engineering and IT recruiters triaged (Sonnet); Business recruiter ran today too |
+| 4 | Genuine current opportunities, permitted sources | **Verified in production** | 42 public employer boards, 3,561 postings |
+| 5 | Deduplicate and persist | **Verified in production** | Re-fetch matched existing jobs (0 duplicates); 111 active jobs |
+| 6 | Evaluate against the verified profile | **Verified in production** | Opus auditor with the new rubric; every requirement classified; 100-point score stored with reasons |
+| 7 | Select a qualified job | **Verified in production** | Alarm.com Software Engineer (80, secondary) and Software Rotation Program Associate (73, secondary) opened as applications |
+| 8 | Research the employer | **Verified in production** | Worker fetched the employer's pages; brief stored with its sources |
+| 9 | Tailored Harvard-style PDF resume | **Verified in production** | Opus resumes, every claim citing fact keys; one page after the fit fix (pdfinfo page count 1) |
+| 10 | Cover letter | **Verified in production** | Sonnet letters; one addressed to the wrong company was caught by QA and fixed on revision |
+| 11 | Independent QA | **Verified in production, strict** | Opus QA plus deterministic checks on every package. It passed the mock package and an earlier Alarm.com revision; it failed most packages for real overstatements ("finished" for work still deploying, an added job title). The Software Engineer package hit the revision limit and went to Walid; the Rotation package's next revision waits on the Resume Architect's daily limit (8/8 used) |
+| 12 | Application pipeline entry | **Verified in production** | Applications with full history, tasks, documents and QA reviews |
+| 13 | Browser-assisted preparation | **Verified in production on the mock employer; limitation documented** | Visible agency Chrome window filled 8 fields from verified facts, attached the QA-passed resume, left salary and gender blank, found Submit and stopped. Claude in Chrome is unavailable under setup-token auth (probe + docs). Real employer forms need Walid's approval per application and were not touched |
+| 14 | Simulated interruption | **Verified in production** | Mock showed a CAPTCHA: application paused with a `captcha` action ("Complete the CAPTCHA … The agency never solves CAPTCHAs"), last completed step and resume instructions |
+| 15 | Resume after interruption | **Verified in production** | Gate cleared, action marked done: application resumed, form re-filled, stopped before Submit, `ready_for_submission` |
+| 16 | Records in PostgreSQL | **Verified in production** | Read back through the authenticated API: applications, events, documents (PDF + HTML), QA reviews, research, form plan, browser result, actions |
+| 17 | Records in the Railway dashboard | **Partially verified** | The deployed dashboard is the build verified in a real browser locally (14 pages, 1440px light and 375px dark, zero overflow, no errors) against seeded demo data; production data was read through the same API. The production dashboard itself was not opened (that needs Walid's password) |
+| 18 | Daily operational report | **Verified in production** | Chief of Staff (Sonnet) briefing from SQL metrics, led with what needs Walid |
+| 19 | One failure does not stop other jobs | **Verified in production and by test** | The Software Engineer package blocked on QA while the mock and Rotation packages kept moving; a permanently failed step pauses only its application (integration test) |
+| 20 | No real application submitted, no email sent | **Verified in production** | 0 applications with a submission time; 0 communications sent (none exist); mock employer submission log empty |
+
+## Defects found by the production run (all fixed and redeployed)
+
+- Facts dropped each project's classification, so "paid client work" was not
+  citable; QA correctly refused it. Facts now carry classification and section.
+- Every resume ran to two pages; added a length budget and a one-page fit.
+- QA counted deterministic and reviewer "major" findings separately; now together.
+- A visa question was matched by the school rule; a citizen's visa answer is now mapped.
+- The briefing counted the test fixture's action and documents; excluded.
+
+## Independent review
+
+Codex could not run (the installed CLI offers only models the ChatGPT account
+rejects). An independent reviewer audited the backend and reported 13 defects;
+all were confirmed in the code. Twelve were fixed with regression tests; one
+(legacy applications skipping the daily cap) cannot occur because production
+had no Phase 1 applications.
+
+## Automated tests: 136 passing
+
+| Area | Covers |
+| --- | --- |
+| Application lifecycle (8) | DB transition table equals the code's; illegal moves refused in code and by trigger; `submitted` needs evidence; click vs confirmed submission; no double submission; block and resume; dismiss does not resume |
+| Pipeline (13) | qualified → ready end to end; bounded QA revisions; API re-check beats a worker's pass; sensitive answers cleared server-side; isolation; CAPTCHA pause and resume; caps and ordering; no reopening a submitted role; fact change sends packages back; reconciliation; classification with and without confidence; drafts never sent |
+| Workflow (10) | discovery to audit with scores; briefing run; schedules per kind; Opus escalation once; Fable never claimed (model or fallback) |
+| Scoring (9) | hard disqualifier beats score; preferred never rejects; unrelated project is not a mandatory match; hourly annualized; missing pay flagged; configured weights; archive vs reject |
+| Facts (5) | keyed facts; unchanged re-import changes nothing; human edits survive; verification logged; removed facts deleted |
+| Documents and QA (16) | renderer; every QA rule with a seeded defect; combined majors; real headless-Chrome PDF read back by pdftotext passes QA |
+| Worker (18) | Greenhouse parsing; mapping and sensitive refusal; visa mapping; SmartRecruiters, Workable and JSON-LD parsing; ATS detection; real headless Chrome fill, upload and stop-before-Submit; CAPTCHA and sign-in detection; sandbox submission |
+| Phase 1 suites | queue, ingest, runtime (now including the Fable refusal), truth file |
+
+### Mutation checks (each protection removed, its test seen failing)
+
+Evidence for `submitted`; the DB transition check; hard-disqualifier routing;
+preferred-never-rejects; the API's own QA re-check; the revision budget; the Fable
+claim gate (model and fallback); the Fable runtime gate; human edits surviving
+import; sensitive questions (worker mapping and server re-check); unverified facts
+blocking claims; per-application isolation; classifier confidence; agent drafts
+never sent; never reopening a submitted role; fact changes invalidating documents;
+rendered text matching content. **19 of 19 failed when removed.**

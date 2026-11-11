@@ -20,11 +20,12 @@ contacts anyone — Phase 1 finds, screens and reports.
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Setup, deploy, Claude authentication, worker install, runbook |
 | [docs/TEST-RESULTS.md](docs/TEST-RESULTS.md) | What was verified, how, and what is still pending |
 | [docs/EXISTING-WORKFLOWS.md](docs/EXISTING-WORKFLOWS.md) | Inspection of the previous Claude job-search tasks and what was reused |
-| [docs/PHASE-2-ROADMAP.md](docs/PHASE-2-ROADMAP.md) | Next phase, ordered by impact on actual submissions |
+| [docs/PHASE-2.md](docs/PHASE-2.md) | The production line: what it does, the rules it enforces, known limitations |
+| [docs/PHASE-3-ROADMAP.md](docs/PHASE-3-ROADMAP.md) | Next phase, ordered by impact on actual submissions |
 
 ```sh
 npm install
-npm test            # 65 tests: local Postgres + a fake claude binary
+npm test            # 136 tests: local Postgres, a fake claude binary, headless Chrome
 npm run typecheck
 npm run build
 ```
