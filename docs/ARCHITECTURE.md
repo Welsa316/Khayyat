@@ -62,7 +62,7 @@ time-delay-driven.
    apply the configured floors (pay, medical-gated pay, part-time medical,
    relocation, interaction load) — the model's verdict can be downgraded, never
    upgraded. Qualified/stretch roles in tiers S–B are shortlisted.
-4. **report** — the Chief of Staff (Fable) writes the morning report from
+4. **report** — the Chief of Staff (Sonnet) writes the morning report from
    metrics computed in SQL; the exact numbers it saw are stored with the report.
 
 ## The Chief of Staff
@@ -135,6 +135,9 @@ from the job by trigger.
 - **Agent SDK not used.** Anthropic's Agent SDK documentation directs SDK products
   to API keys; the documented subscription route for a Node caller is the CLI as
   a subprocess (`claude -p`). No paid API dependency exists anywhere.
-- **The Chief of Staff orchestrates in code**, using Fable only for the daily
+- **The Chief of Staff orchestrates in code**, using a model only for the daily
   report, per the brief's instruction not to spend subscription usage on work
-  deterministic code can do.
+  deterministic code can do. The brief asked for Fable; it runs on Sonnet
+  because Anthropic documents that Fable usage can bill to usage credits on some
+  plans, and this system must never incur a charge. Fable remains selectable on
+  the Team page.

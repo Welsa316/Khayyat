@@ -9,7 +9,7 @@ contacts anyone — Phase 1 finds, screens and reports.
   for all workflow state.
 - **Mac worker** (launchd) — runs the Claude Code agents locally on the Claude Max
   subscription via `claude -p`; no paid API dependency.
-- **Agents** — a deterministic Chief of Staff orchestrator (Fable writes the daily
+- **Agents** — a deterministic Chief of Staff orchestrator (Sonnet writes the daily
   report), four category recruiters (Sonnet), an eligibility auditor (Opus), and six
   Phase 2 specialists defined but disabled.
 
@@ -24,7 +24,7 @@ contacts anyone — Phase 1 finds, screens and reports.
 
 ```sh
 npm install
-npm test            # 56 tests: local Postgres + a fake claude binary
+npm test            # 64 tests: local Postgres + a fake claude binary
 npm run typecheck
 npm run build
 ```

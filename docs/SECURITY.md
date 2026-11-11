@@ -16,15 +16,36 @@ The worker has no database credentials: it talks only to the API over HTTPS with
 its bearer token. Nothing secret is ever sent to the browser; the dashboard only
 holds an httpOnly session cookie.
 
-## Paid-API protection
+## Never being charged
+
+The goal is zero charges beyond the plans already paid for. Each layer below is
+independent; the last two are settings only Walid can change.
+
+**In the code**
 
 - The worker spawns `claude` with a whitelisted environment — `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN` and cloud-provider flags are never passed (Claude Code
   documents that an API key always wins over the subscription in `-p` mode).
-- Each run's `init` event reports its auth source; any value other than the
-  allowed subscription sources kills the run immediately and records an
-  `auth_error`. Covered by a test that sets `ANTHROPIC_API_KEY` in the parent.
-- The Railway API never calls Anthropic.
+- Fail closed on the auth source: a run's output is accepted only after its
+  `init` event proves subscription auth. An API-key source kills the run at
+  once; a missing or null source, or no `init` event at all, is refused too.
+  Every case records an `auth_error` and is covered by a test.
+- A usage limit pauses work until the reset time (attempt refunded); nothing
+  retries into paid overage.
+- No agent uses Fable (documented as able to bill usage credits on some plans).
+- Per-agent daily run limits, a global concurrency cap and at most one running
+  workflow bound how much subscription usage a day can consume.
+- The Railway API never calls Anthropic. No paid API key exists anywhere.
+
+**Settings to keep off / capped (Walid)**
+
+- claude.ai → Settings → Usage: keep **extra usage** turned off. With it off, a
+  usage limit stops work instead of buying more.
+- Railway bills by usage, so it cannot be guaranteed free from code. Set a
+  **hard usage limit** in the Railway workspace's usage settings at the amount
+  already paid for; Railway stops the services instead of charging past it.
+  Running the API and Postgres on the Mac instead would make hosting $0, at the
+  cost of the dashboard being reachable only while the Mac is on.
 
 ## Dashboard
 

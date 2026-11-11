@@ -69,7 +69,8 @@ discovery, limits outcomes.
 - Migrate Railway Config as Code to `.railway/railway.ts` before 2026-12-01 (needs
   the `railway` npm package — awaiting approval).
 - Consider moving the Railway region from `europe-west4` to a US region.
-- Verify `--fallback-model` behavior for the Chief of Staff on a Fable outage,
-  and Fable usage-credit behavior on the Max plan, before relying on either.
+- Before moving the Chief of Staff back to Fable: confirm on the Max plan that
+  Fable draws on the subscription and not on usage credits, with extra usage
+  turned off, and verify `--fallback-model` behavior on a Fable outage.
 - An eval harness for agent quality using each agent's `evaluationCriteria`
   against a fixed set of real postings.

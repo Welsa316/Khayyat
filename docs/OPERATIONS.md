@@ -59,6 +59,8 @@ Agents need the Claude CLI on this Mac signed in to the Max subscription. Pick o
   claude setup-token        # opens the browser; prints a one-year token
   npm run worker:token      # paste it; stored in the Keychain, never on disk
   ```
+  setup-token prints the token wrapped over two lines; paste both (the script
+  asks for the rest of a short paste and verifies the token with one tiny call).
 - **Normal login:** run `claude` once and `/login`.
 
 Check: `claude auth status` (worker logs and the System page show the method).
@@ -111,6 +113,6 @@ createdb recruitment_agency_dev && createdb recruitment_agency_test
 cp .env.example .env            # fill SESSION_SECRET / ADMIN_PASSWORD_HASH, PORT=3100
 npm run dev:api                 # API + orchestrator on :3100
 npm run dev:dashboard           # Vite on :5180, proxies /api
-npm test                        # 54 tests (local Postgres + fake claude binary)
+npm test                        # 64 tests (local Postgres + fake claude binary)
 npm run typecheck
 ```
