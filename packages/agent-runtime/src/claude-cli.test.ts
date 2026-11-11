@@ -130,7 +130,7 @@ describe("runClaude", () => {
 
 describe("runAgent", () => {
   const agent = { key: "t", systemPrompt: "s", inputSchema: z.object({ scenario: z.string() }), outputSchema: schema, buildUserPrompt: (i: { scenario: string }) => `SCENARIO:${i.scenario}` };
-  const config = { key: "t", model: "sonnet", fallbackModel: null, effort: null, timeoutSeconds: 10, maxTurns: 2, tools: [] };
+  const config = { key: "t", model: "sonnet", fallbackModel: null, effort: null, timeoutSeconds: 10, maxTurns: 2, tools: [], allowFable: false };
 
   it("re-validates structured output with Zod", async () => {
     const ok = await runAgent(agent, config, { scenario: "success" }, runtime());
@@ -142,6 +142,16 @@ describe("runAgent", () => {
   it("passes the CLI a schema without a $schema tag (the real CLI rejects draft 2020-12)", async () => {
     const r = await runAgent(agent, config, { scenario: "schemaarg" }, runtime());
     expect(r.ok && r.output).toEqual({ answer: "clean" });
+  });
+
+  it("refuses a Fable model before any call unless Fable is explicitly allowed", async () => {
+    const refused = await runAgent(agent, { ...config, model: "fable" }, { scenario: "success" }, runtime());
+    expect(!refused.ok && refused.message).toMatch(/Fable/);
+    expect(refused.execution.modelsUsed).toEqual([]);
+    const viaFallback = await runAgent(agent, { ...config, fallbackModel: "claude-fable-5-1" }, { scenario: "success" }, runtime());
+    expect(viaFallback.ok).toBe(false);
+    const allowed = await runAgent(agent, { ...config, model: "fable", allowFable: true }, { scenario: "success" }, runtime());
+    expect(allowed.ok).toBe(true);
   });
 
   it("rejects invalid input before spending a model call", async () => {

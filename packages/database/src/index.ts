@@ -4,3 +4,4 @@ export * from "./audit.js";
 export * from "./settings.js";
 export * from "./queue.js";
 export * from "./ingest.js";
+export * from "./applications.js";

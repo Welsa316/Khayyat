@@ -4,8 +4,9 @@
 // corrected in the dashboard are never overwritten by a re-import.
 
 import { withTransaction, type Db, type DbClient } from "@ra/database";
-import { parseApplicationPreferences, parseCareerTruthFile, sha256 } from "@ra/document-engine";
+import { deriveCandidateFacts, parseApplicationPreferences, parseCareerTruthFile, sha256 } from "@ra/document-engine";
 import { z } from "zod";
+import { syncCandidateFacts, type FactSyncSummary } from "./facts.js";
 
 export const importDocumentSchema = z.object({
   kind: z.enum(["career_truth", "application_preferences", "ats_rules", "operating_manual", "master_resume"]),
@@ -69,6 +70,7 @@ function parseLongDate(text: string | null): string | null {
 }
 
 export interface ImportSummary {
+  facts: FactSyncSummary;
   lastUpdated: string | null;
   documents: Record<string, "new version" | "unchanged">;
   projects: number;
@@ -229,11 +231,12 @@ export async function importCandidateDocuments(db: Db, docs: SourceDoc[]): Promi
         [candidateId, loc.kind, loc.place],
       );
     }
+    const facts = await syncCandidateFacts(client, candidateId, deriveCandidateFacts(truth, prefs), "import");
     await client.query(
       `INSERT INTO audit_log (actor_type, action, entity_type, entity_id, details) VALUES ('user', 'candidate.imported', 'candidate', $1, $2)`,
       [candidateId, JSON.stringify({ documents: Object.fromEntries(Object.entries(stored).map(([k, v]) => [k, v.changed ? "new version" : "unchanged"])) })],
     );
-    return { stored, projects: truth.projects.length, skills: truth.skills.length, employment: employment.length };
+    return { stored, projects: truth.projects.length, skills: truth.skills.length, employment: employment.length, facts };
   });
 
   return {
@@ -242,5 +245,6 @@ export async function importCandidateDocuments(db: Db, docs: SourceDoc[]): Promi
     projects: summary.projects,
     skills: summary.skills,
     employment: summary.employment,
+    facts: summary.facts,
   };
 }

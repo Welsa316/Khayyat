@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ClaimedAgent } from "@ra/shared";
+import { modelFamily, type ClaimedAgent } from "@ra/shared";
 import { runClaude, type ClaudeRunResult, type ClaudeRuntimeOptions } from "./claude-cli.js";
 import { toCliJsonSchema } from "./json-schema.js";
 
@@ -30,6 +30,24 @@ export async function runAgent<I, O>(
   signal?: AbortSignal,
 ): Promise<AgentRunResult<O>> {
   const input = agent.inputSchema.parse(rawInput);
+  // Claude Code bills unattended Fable overflow to usage credits without
+  // asking. Refuse before any model call unless Walid enabled it.
+  const usesFable = [config.model, config.fallbackModel].some((m) => m && modelFamily(m) === "fable");
+  if (usesFable && !config.allowFable) {
+    const now = new Date().toISOString();
+    return {
+      ok: false,
+      failureKind: "failed",
+      message: "Refused: this agent is set to a Fable model, and unattended Fable runs are disabled (they can bill usage credits). Choose another model on the Team page, or enable Fable in Settings.",
+      retryAt: null,
+      limitScope: null,
+      execution: {
+        executor: "agent", modelRequested: config.model, modelsUsed: [], authSource: null, sessionId: null, startedAt: now, finishedAt: now,
+        durationMs: 0, numTurns: null, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheCreationTokens: null,
+        notionalCostUsd: null, exitCode: null, resultExcerpt: null,
+      },
+    };
+  }
   const result = await runClaude(
     {
       model: config.model,

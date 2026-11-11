@@ -12,7 +12,7 @@ export type Salary = z.infer<typeof salarySchema>;
 
 /** The one shape every discovery adapter must produce. */
 export const canonicalPostingSchema = z.object({
-  adapter: z.enum(["greenhouse", "lever", "ashby"]),
+  adapter: z.enum(["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "jsonld"]),
   sourceJobId: z.string().min(1),
   sourceUrl: z.string().url(),
   applyUrl: z.string().url().nullable(),

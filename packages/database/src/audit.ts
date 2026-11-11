@@ -1,3 +1,4 @@
+import type { HumanActionKind } from "@ra/shared";
 import type { Queryable } from "./pool.js";
 
 export interface AuditEntry {
@@ -25,7 +26,7 @@ export async function audit(db: Queryable, entry: AuditEntry): Promise<void> {
 }
 
 export interface HumanActionInput {
-  kind: "verify_information" | "auth_required" | "task_failed" | "review_shortlist" | "usage_limit" | "configuration" | "source_failing";
+  kind: HumanActionKind;
   title: string;
   detail: string;
   priority?: "high" | "normal" | "low";
@@ -33,13 +34,22 @@ export interface HumanActionInput {
   jobId?: string | null;
   taskId?: string | null;
   workflowRunId?: string | null;
+  applicationId?: string | null;
+  applicationUrl?: string | null;
+  lastCompletedStep?: string | null;
+  requiredAction?: string | null;
+  resumeInstructions?: string | null;
+  /** Where the application goes when the action is marked done. */
+  resumeToStatus?: string | null;
+  documentIds?: string[];
 }
 
 /** Open a human action unless an open one with the same dedupe key exists. */
 export async function openHumanAction(db: Queryable, input: HumanActionInput): Promise<void> {
   await db.query(
-    `INSERT INTO human_actions (kind, title, detail, priority, dedupe_key, job_id, task_id, workflow_run_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO human_actions (kind, title, detail, priority, dedupe_key, job_id, task_id, workflow_run_id, application_id,
+                                application_url, last_completed_step, required_action, resume_instructions, resume_to_status, document_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
      ON CONFLICT (dedupe_key) WHERE status = 'open' DO NOTHING`,
     [
       input.kind,
@@ -50,6 +60,13 @@ export async function openHumanAction(db: Queryable, input: HumanActionInput): P
       input.jobId ?? null,
       input.taskId ?? null,
       input.workflowRunId ?? null,
+      input.applicationId ?? null,
+      input.applicationUrl ?? null,
+      input.lastCompletedStep ?? null,
+      input.requiredAction ?? null,
+      input.resumeInstructions ?? null,
+      input.resumeToStatus ?? null,
+      input.documentIds ?? [],
     ],
   );
 }

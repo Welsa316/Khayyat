@@ -22,7 +22,9 @@ export class LeaseLostError extends Error {
 }
 
 export interface NewTask {
-  workflowRunId: string;
+  workflowRunId: string | null;
+  applicationId?: string | null;
+  modelOverride?: string | null;
   kind: TaskKind;
   agentKey: string | null;
   input: unknown;
@@ -35,8 +37,8 @@ export interface NewTask {
 /** Insert a task once; repeated calls with the same idempotency key are no-ops. */
 export async function createTask(db: Queryable, task: NewTask): Promise<{ id: string; created: boolean }> {
   const inserted = await db.query<{ id: string }>(
-    `INSERT INTO tasks (workflow_run_id, kind, agent_key, input, idempotency_key, priority, max_attempts)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO tasks (workflow_run_id, kind, agent_key, input, idempotency_key, priority, max_attempts, application_id, model_override)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (idempotency_key) DO NOTHING
      RETURNING id`,
     [
@@ -47,6 +49,8 @@ export async function createTask(db: Queryable, task: NewTask): Promise<{ id: st
       task.idempotencyKey,
       task.priority ?? 0,
       task.maxAttempts ?? 3,
+      task.applicationId ?? null,
+      task.modelOverride ?? null,
     ],
   );
   if (inserted.rows[0]) {
@@ -70,16 +74,20 @@ export interface ClaimedRow {
   input: unknown;
   lease_token: string;
   lease_expires_at: Date;
-  workflow_run_id: string;
+  workflow_run_id: string | null;
+  application_id: string | null;
+  /** The model this attempt runs on: the task's override, else the agent's configured model. */
+  model: string | null;
 }
 
 // Usage-limit scope for an agent's model, mirrored from @ra/shared modelFamily().
+const EFFECTIVE_MODEL = `COALESCE(t.model_override, a.model)`;
 const FAMILY_SQL = `CASE
-  WHEN a.model ILIKE '%fable%' THEN 'fable'
-  WHEN a.model ILIKE '%opus%' THEN 'opus'
-  WHEN a.model ILIKE '%sonnet%' THEN 'sonnet'
-  WHEN a.model ILIKE '%haiku%' THEN 'haiku'
-  ELSE lower(a.model) END`;
+  WHEN ${EFFECTIVE_MODEL} ILIKE '%fable%' THEN 'fable'
+  WHEN ${EFFECTIVE_MODEL} ILIKE '%opus%' THEN 'opus'
+  WHEN ${EFFECTIVE_MODEL} ILIKE '%sonnet%' THEN 'sonnet'
+  WHEN ${EFFECTIVE_MODEL} ILIKE '%haiku%' THEN 'haiku'
+  ELSE lower(${EFFECTIVE_MODEL}) END`;
 
 /**
  * Lease the highest-priority runnable task for this worker, honoring: task
@@ -89,7 +97,15 @@ const FAMILY_SQL = `CASE
  */
 export async function claimTask(
   db: Db,
-  opts: { workerId: string; kinds: TaskKind[]; leaseSeconds: number; globalMaxConcurrency: number; timezone: string },
+  opts: {
+    workerId: string;
+    kinds: TaskKind[];
+    leaseSeconds: number;
+    globalMaxConcurrency: number;
+    timezone: string;
+    /** Unattended Fable can bill usage credits without asking; off unless Walid enables it. */
+    allowFable?: boolean;
+  },
 ): Promise<ClaimedRow | null> {
   return withTransaction(db, async (client) => {
     await client.query("SELECT pg_advisory_xact_lock($1)", [CLAIM_LOCK_ID]);
@@ -109,6 +125,7 @@ export async function claimTask(
             AND t.attempts < t.max_attempts
             AND t.kind = ANY($2::text[])
             AND (t.agent_key IS NULL OR a.enabled)
+            AND (t.agent_key IS NULL OR $5::boolean OR ${EFFECTIVE_MODEL} NOT ILIKE '%fable%')
             AND NOT EXISTS (
               SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_task_id
                WHERE d.task_id = t.id AND p.status NOT IN ('succeeded', 'failed', 'cancelled'))
@@ -134,8 +151,9 @@ export async function claimTask(
               lease_expires_at = now() + make_interval(secs => $3)
          FROM pick
         WHERE t.id = pick.id
-       RETURNING t.id, t.kind, t.agent_key, t.attempts, t.input, t.lease_token, t.lease_expires_at, t.workflow_run_id`,
-      [opts.workerId, opts.kinds, opts.leaseSeconds, opts.timezone],
+       RETURNING t.id, t.kind, t.agent_key, t.attempts, t.input, t.lease_token, t.lease_expires_at, t.workflow_run_id,
+                 t.application_id, t.model_override AS model`,
+      [opts.workerId, opts.kinds, opts.leaseSeconds, opts.timezone, opts.allowFable ?? false],
     );
     const task = rows[0];
     if (!task) return null;
@@ -143,11 +161,12 @@ export async function claimTask(
     const agent = task.agent_key
       ? (await client.query<{ model: string }>(`SELECT model FROM agent_configs WHERE agent_key = $1`, [task.agent_key])).rows[0]
       : undefined;
+    task.model = task.agent_key ? (task.model ?? agent?.model ?? null) : null;
     const execution = await client.query<{ id: string }>(
       `INSERT INTO task_executions (task_id, attempt, sequence, worker_id, executor, agent_key, model_requested, status)
        VALUES ($1, $2, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_executions WHERE task_id = $1), $3, $4, $5, $6, 'running')
        RETURNING id`,
-      [task.id, task.attempts, opts.workerId, task.agent_key ? "agent" : "deterministic", task.agent_key, agent?.model ?? null],
+      [task.id, task.attempts, opts.workerId, task.agent_key ? "agent" : "deterministic", task.agent_key, task.model],
     );
     await client.query(`UPDATE tasks SET lease_execution_id = $2 WHERE id = $1`, [task.id, execution.rows[0]!.id]);
     await audit(client, {
@@ -164,8 +183,8 @@ export async function claimTask(
 
 /** Lock the task row and confirm the caller still holds its lease. */
 async function lockLeasedTask(client: DbClient, taskId: string, leaseToken: string) {
-  const { rows } = await client.query<{ id: string; kind: TaskKind; attempts: number; max_attempts: number; agent_key: string | null; workflow_run_id: string; input: unknown; lease_execution_id: string | null }>(
-    `SELECT id, kind, attempts, max_attempts, agent_key, workflow_run_id, input, lease_execution_id
+  const { rows } = await client.query<{ id: string; kind: TaskKind; attempts: number; max_attempts: number; agent_key: string | null; workflow_run_id: string | null; input: unknown; lease_execution_id: string | null; application_id: string | null }>(
+    `SELECT id, kind, attempts, max_attempts, agent_key, workflow_run_id, input, lease_execution_id, application_id
        FROM tasks WHERE id = $1 AND status = 'leased' AND lease_token = $2 FOR UPDATE`,
     [taskId, leaseToken],
   );
@@ -224,7 +243,7 @@ async function finishExecution(
 
 export interface CompletionContext {
   client: DbClient;
-  task: { id: string; kind: TaskKind; agent_key: string | null; workflow_run_id: string; input: unknown };
+  task: { id: string; kind: TaskKind; agent_key: string | null; workflow_run_id: string | null; application_id: string | null; input: unknown };
   executionId: string;
 }
 

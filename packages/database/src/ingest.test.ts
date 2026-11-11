@@ -122,7 +122,8 @@ describe("duplicate-application protection (database level)", () => {
     ]));
     const [a, b] = (await db.query(`SELECT id FROM jobs ORDER BY city`)).rows.map((r) => r.id);
     const cid = await candidateId();
-    await db.query(`INSERT INTO applications (candidate_id, job_id, status) VALUES ($1, $2, 'withdrawn')`, [cid, a]);
+    const first = (await db.query(`INSERT INTO applications (candidate_id, job_id) VALUES ($1, $2) RETURNING id`, [cid, a])).rows[0].id;
+    await db.query(`UPDATE applications SET status = 'withdrawn' WHERE id = $1`, [first]);
     await expect(db.query(`INSERT INTO applications (candidate_id, job_id) VALUES ($1, $2)`, [cid, b])).resolves.toBeTruthy();
   });
 });

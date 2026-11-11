@@ -70,7 +70,7 @@ const evaluation = (overrides: Partial<JobEvaluation> = {}): JobEvaluation => ({
   jobId: "j", verdict: "qualified", tier: "S", fitScore: 80, hardDisqualifiers: [], confirmedQualifications: [],
   transferableQualifications: [], preferredQualifications: [], gaps: [], missingInformation: [], interactionLoad: "low",
   healthBenefits: "confirmed", stability: "good", locationEligibility: "local", compensationAssessment: "meets_floor",
-  summary: "", ...overrides,
+  requirementAssessments: [], employerLegitimacy: "verified", credibility: "", summary: "", ...overrides,
 });
 const job = { employmentType: "full_time", salaryMin: null, salaryMax: null, salaryPeriod: null } as const;
 

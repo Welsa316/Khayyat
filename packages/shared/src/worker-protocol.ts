@@ -26,6 +26,8 @@ export const claimedAgentSchema = z.object({
   timeoutSeconds: z.number().int(),
   maxTurns: z.number().int(),
   tools: z.array(z.string()),
+  /** Unattended Fable runs can bill usage credits; the worker refuses Fable unless this is true. */
+  allowFable: z.boolean().default(false),
 });
 export type ClaimedAgent = z.infer<typeof claimedAgentSchema>;
 

@@ -11,6 +11,8 @@ import {
   TIERS,
   VERDICTS,
   WORKPLACE_TYPES,
+  REQUIREMENT_STATUSES,
+  EMPLOYER_LEGITIMACY,
 } from "./constants.js";
 
 // Agent contracts. Output schemas are converted to JSON Schema and passed to
@@ -67,6 +69,13 @@ export const triageDecisionSchema = z.object({
   healthInsuranceMentioned: z.boolean().nullable(),
   interactionLoad: z.enum(INTERACTION_LOADS),
   classYearGate: z.string().nullable(),
+  /** Minimum years of experience the posting states, or null if it states none. */
+  yearsExperienceRequired: z.number().nullable(),
+  educationRequired: z.string().nullable(),
+  certificationsRequired: z.array(z.string()),
+  technologies: z.array(z.string()),
+  /** low: the decision is a close call; the software recruiter escalates these to Opus. */
+  confidence: z.enum(["high", "medium", "low"]),
 });
 export type TriageDecision = z.infer<typeof triageDecisionSchema>;
 
@@ -148,6 +157,22 @@ export const jobEvaluationSchema = z.object({
   stability: z.enum(STABILITY_LEVELS),
   locationEligibility: z.enum(LOCATION_ELIGIBILITY),
   compensationAssessment: z.enum(COMPENSATION_ASSESSMENTS),
+  /**
+   * Every listed requirement, classified against the Candidate Truth File.
+   * A mandatory requirement that is clearly not met belongs in
+   * hardDisqualifiers too; a missing preferred qualification never does.
+   */
+  requirementAssessments: z.array(
+    z.object({
+      requirement: z.string(),
+      kind: z.enum(["mandatory", "preferred"]),
+      status: z.enum(REQUIREMENT_STATUSES),
+      evidence: z.string(),
+    }),
+  ),
+  employerLegitimacy: z.enum(EMPLOYER_LEGITIMACY),
+  /** Would a recruiter see Walid as a credible candidate, and why (one or two sentences). */
+  credibility: z.string(),
   summary: z.string(),
 });
 export type JobEvaluation = z.infer<typeof jobEvaluationSchema>;

@@ -1,4 +1,17 @@
-export const TASK_KINDS = ["discovery_fetch", "recruiter_triage", "eligibility_evaluation", "daily_report"] as const;
+export const TASK_KINDS = [
+  "discovery_fetch",
+  "recruiter_triage",
+  "eligibility_evaluation",
+  "daily_report",
+  "employer_scouting",
+  "employer_research",
+  "resume_generation",
+  "cover_letter_generation",
+  "document_qa",
+  "application_preparation",
+  "browser_preparation",
+  "communication_classification",
+] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 export const TASK_STATUSES = ["queued", "leased", "succeeded", "failed", "cancelled", "deferred"] as const;
@@ -6,6 +19,8 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TERMINAL_TASK_STATUSES: readonly TaskStatus[] = ["succeeded", "failed", "cancelled"];
 
 export const WORKFLOW_STAGES = ["discovery", "triage", "evaluation", "report", "done"] as const;
+export const WORKFLOW_KINDS = ["daily_discovery", "daily_briefing", "employer_scouting"] as const;
+export type WorkflowKind = (typeof WORKFLOW_KINDS)[number];
 export type WorkflowStage = (typeof WORKFLOW_STAGES)[number];
 
 export const CATEGORY_KEYS = ["software_engineering", "it_support", "business_operations", "local_employment"] as const;
@@ -44,6 +59,11 @@ export const COMPENSATION_ASSESSMENTS = [
   "unlisted",
   "unknown",
 ] as const;
+export const REQUIREMENT_STATUSES = ["confirmed", "partial", "unverified", "not_met"] as const;
+export type RequirementStatus = (typeof REQUIREMENT_STATUSES)[number];
+export const EMPLOYER_LEGITIMACY = ["verified", "likely", "unclear", "concerns"] as const;
+export const ROUTINGS = ["priority", "secondary", "archive", "rejected"] as const;
+export type Routing = (typeof ROUTINGS)[number];
 export const VERDICTS = ["qualified", "stretch", "not_qualified", "needs_research", "excluded"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 export const TIERS = ["S", "A", "B", "C"] as const;

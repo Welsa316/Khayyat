@@ -142,7 +142,10 @@ export async function ingestDiscoveryOutput(client: DbClient, output: DiscoveryO
       `UPDATE discovery_sources SET
          last_fetched_at = $2, last_status = $3, last_error = $4,
          last_posting_count = $5, last_relevant_count = $6,
-         consecutive_failures = CASE WHEN $3 = 'ok' THEN 0 ELSE consecutive_failures + 1 END
+         consecutive_failures = CASE WHEN $3 = 'ok' THEN 0 ELSE consecutive_failures + 1 END,
+         fetch_count = fetch_count + 1,
+         success_count = success_count + CASE WHEN $3 = 'ok' THEN 1 ELSE 0 END,
+         last_success_at = CASE WHEN $3 = 'ok' THEN $2 ELSE last_success_at END
        WHERE id = $1
        RETURNING consecutive_failures, display_name`,
       [source.sourceId, fetchedAt, source.status, source.error, source.postingCount, source.relevantCount],
