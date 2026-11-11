@@ -3,6 +3,7 @@ import type { CandidateDto, CategoryDto } from "@ra/shared/api-types";
 import { Router } from "express";
 import { z } from "zod";
 import { generateWorkerToken, hashWorkerToken } from "../auth/worker-auth.js";
+import { importCandidateDocuments, importRequestSchema } from "../candidate/import.js";
 import { loadCategories, primaryCandidateId } from "../orchestrator/context.js";
 import { iso } from "./mappers.js";
 
@@ -65,6 +66,15 @@ export function candidateRouter(db: Db): Router {
       exclusions,
     };
     res.json(dto);
+  });
+
+  // Truth-file import over HTTPS: the script on the Mac posts the canonical
+  // documents; the database itself is never exposed.
+  router.post("/candidate/import", async (req, res) => {
+    const { documents } = importRequestSchema.parse(req.body);
+    const summary = await importCandidateDocuments(db, documents);
+    await audit(db, { actorType: "user", action: "candidate.imported", entityType: "candidate", details: summary.documents });
+    res.json(summary);
   });
 
   router.patch("/candidate/attributes/:key", async (req, res) => {

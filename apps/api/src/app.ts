@@ -37,6 +37,7 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
   );
   // Discovery batches carry full job descriptions.
   app.use("/api/worker", express.json({ limit: "15mb" }));
+  app.use("/api/candidate/import", express.json({ limit: "1mb" }));
   app.use(express.json({ limit: "200kb" }));
 
   app.get("/api/health", async (_req, res) => {
