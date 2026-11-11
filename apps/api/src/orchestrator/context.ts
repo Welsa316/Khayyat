@@ -56,11 +56,10 @@ async function locationPreferences(db: Queryable, candidateId: string | null) {
 }
 
 export async function loadPrescreenConfig(db: Queryable, freshnessDays: number): Promise<PrescreenConfig> {
-  const [categories, exclusions, candidateId] = await Promise.all([
-    loadCategories(db),
-    db.query<{ pattern: string; kind: string }>(`SELECT pattern, kind FROM employer_exclusions`),
-    primaryCandidateId(db),
-  ]);
+  // Sequential on purpose: `db` may be a single transaction client.
+  const categories = await loadCategories(db);
+  const exclusions = await db.query<{ pattern: string; kind: string }>(`SELECT pattern, kind FROM employer_exclusions`);
+  const candidateId = await primaryCandidateId(db);
   const places = await locationPreferences(db, candidateId);
   return {
     categories: categories.map((c) => ({
@@ -86,17 +85,17 @@ export async function loadPrescreenConfig(db: Queryable, freshnessDays: number):
 export async function loadCandidateSnapshot(db: Queryable): Promise<string> {
   const candidateId = await primaryCandidateId(db);
   if (!candidateId) throw new Error("No candidate profile imported yet — run npm run candidate:import.");
-  const [education, employment, skills, projects, attributes] = await Promise.all([
-    db.query(`SELECT degree, field_of_study, institution, to_char(end_date, 'Mon YYYY') AS end_date, gpa FROM education WHERE candidate_id = $1`, [candidateId]),
-    db.query(`SELECT title, organization, period_text FROM employment_history WHERE candidate_id = $1 ORDER BY sort_order`, [candidateId]),
-    db.query(
+  const q = (sql: string) => db.query(sql, [candidateId]);
+  const [education, employment, skills, projects, attributes] = [
+    await q(`SELECT degree, field_of_study, institution, to_char(end_date, 'Mon YYYY') AS end_date, gpa FROM education WHERE candidate_id = $1`),
+    await q(`SELECT title, organization, period_text FROM employment_history WHERE candidate_id = $1 ORDER BY sort_order`),
+    await q(
       `SELECT s.name, cs.group_label FROM candidate_skills cs JOIN skills s ON s.id = cs.skill_id
         WHERE cs.candidate_id = $1 AND cs.support_level = 'strong_recent' ORDER BY cs.group_label, s.name`,
-      [candidateId],
     ),
-    db.query(`SELECT name, ownership, status, resume_priority FROM projects WHERE candidate_id = $1 ORDER BY sort_order`, [candidateId]),
-    db.query(`SELECT key, value, status FROM candidate_attributes WHERE candidate_id = $1 ORDER BY key`, [candidateId]),
-  ]);
+    await q(`SELECT name, ownership, status, resume_priority FROM projects WHERE candidate_id = $1 ORDER BY sort_order`),
+    await q(`SELECT key, value, status FROM candidate_attributes WHERE candidate_id = $1 ORDER BY key`),
+  ];
   return buildCandidateSnapshot({
     education: education.rows.map((e) => ({ degree: e.degree, fieldOfStudy: e.field_of_study, institution: e.institution, endDate: e.end_date, gpa: e.gpa })),
     employment: employment.rows.map((e) => ({ title: e.title, organization: e.organization, periodText: e.period_text })),
