@@ -92,7 +92,8 @@ const evidenceTone = (label: string) =>
 </script>
 
 <template>
-  <PageHeader title="Candidate" subtitle="The verified Candidate Truth File and the rules every evaluation is held to. The record is re-imported from your own source-of-truth folder — it is never edited by an agent.">
+  <PageHeader title="Candidate" subtitle="The verified Candidate Truth File and the rules every evaluation is held to. The record is re-imported from your own source-of-truth folder and is never edited by an agent.">
+    <RouterLink to="/profile/facts" class="btn">Verified facts</RouterLink>
     <div class="flex rounded-lg border border-line bg-surface p-0.5" role="tablist">
       <button type="button" role="tab" :aria-selected="tab === 'record'" class="rounded-md px-3 py-1.5 text-[13px]" :class="tab === 'record' ? 'bg-ink text-bg' : 'text-ink-2'" @click="tab = 'record'">Verified record</button>
       <button type="button" role="tab" :aria-selected="tab === 'rules'" class="rounded-md px-3 py-1.5 text-[13px]" :class="tab === 'rules' ? 'bg-ink text-bg' : 'text-ink-2'" @click="tab = 'rules'">Screening rules</button>

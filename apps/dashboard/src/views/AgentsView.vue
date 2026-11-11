@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import type { AgentDto } from "@ra/shared/api-types";
+import type { AgentDto, FlagsDto } from "@ra/shared/api-types";
 import { computed, reactive } from "vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
 import PageHeader from "../components/PageHeader.vue";
 import SkeletonRows from "../components/SkeletonRows.vue";
 import UiPill from "../components/UiPill.vue";
 import { api } from "../lib/api";
-import { dateTime, humanize } from "../lib/format";
+import { dateTime, duration, humanize, relative } from "../lib/format";
 import { useAction, useAsync } from "../lib/use-async";
 
 const { data, error, loading, reload } = useAsync(() => api.get<{ items: AgentDto[] }>("/agents"));
+const flags = useAsync(() => api.get<{ flags: FlagsDto }>("/settings"));
 const action = useAction();
 const drafts = reactive<Record<string, Partial<AgentDto>>>({});
 const open = reactive<Record<string, boolean>>({});
@@ -45,6 +46,17 @@ async function save(agent: AgentDto) {
   );
   delete drafts[agent.key];
   await reload(true);
+}
+
+const usesFable = (model: string | null | undefined) => Boolean(model && model.toLowerCase().includes("fable"));
+/** Which of this agent's models would not run unattended while the Fable flag is off. */
+function fableWarning(agent: AgentDto): string | null {
+  if (flags.data.value?.flags.allow_fable_unattended !== false) return null;
+  const main = usesFable(agent.model);
+  const escalation = usesFable(agent.escalationModel);
+  if (!main && !escalation) return null;
+  const which = main && escalation ? "Its model and escalation model use" : main ? "Its model uses" : "Its escalation model uses";
+  return `${which} Fable, and unattended Fable runs are turned off in Settings. Scheduled tasks for this agent will not run on that model until you allow it.`;
 }
 
 async function toggle(agent: AgentDto) {
@@ -89,6 +101,30 @@ async function toggle(agent: AgentDto) {
             <span v-if="agent.lastRunAt"> · last {{ dateTime(agent.lastRunAt) }} ({{ agent.lastRunStatus }})</span>
           </p>
 
+          <div v-if="fableWarning(agent)" class="mt-3 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-[12.5px] leading-relaxed text-warn" role="note">
+            {{ fableWarning(agent) }} <RouterLink to="/settings" class="font-medium underline">Settings</RouterLink>
+          </div>
+
+          <dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-surface-2 px-3 py-2.5 text-[12.5px] sm:grid-cols-4">
+            <div class="col-span-2 min-w-0 sm:col-span-4">
+              <dt class="label">Current task</dt>
+              <dd class="mt-0.5 text-ink-2">
+                <template v-if="agent.currentTask">
+                  {{ humanize(agent.currentTask.kind) }}<span v-if="agent.currentTask.model" class="num"> · {{ agent.currentTask.model }}</span><span v-if="agent.currentTask.startedAt"> · started {{ relative(agent.currentTask.startedAt) }}</span>
+                  <RouterLink v-if="agent.currentTask.applicationId" :to="`/applications/${agent.currentTask.applicationId}`" class="ml-1 text-accent hover:underline">application</RouterLink>
+                </template>
+                <span v-else class="text-ink-3">Idle</span>
+              </dd>
+            </div>
+            <div><dt class="label">Avg runtime, 7d</dt><dd class="num mt-0.5 text-ink">{{ agent.avgDurationMs7d == null ? "No runs" : duration(agent.avgDurationMs7d) }}</dd></div>
+            <div><dt class="label">Failures, 7d</dt><dd class="num mt-0.5" :class="agent.failures7d ? 'text-danger' : 'text-ink'">{{ agent.failures7d }}</dd></div>
+            <div class="col-span-2 min-w-0"><dt class="label">Escalation model</dt><dd class="num mt-0.5 truncate text-ink">{{ agent.escalationModel ?? "None" }}</dd></div>
+            <div v-if="agent.lastError" class="col-span-2 min-w-0 sm:col-span-4">
+              <dt class="label">Last error, {{ relative(agent.lastError.at) }}</dt>
+              <dd class="mt-0.5 line-clamp-3 break-words text-danger" :title="agent.lastError.message">{{ agent.lastError.message }}</dd>
+            </div>
+          </dl>
+
           <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label class="block"><span class="label">Model</span><input v-model="draft(agent).model" class="field mt-1 w-full num" list="model-aliases" :disabled="agent.phase > 1" /></label>
             <label class="block"><span class="label">Fallback</span><input v-model="draft(agent).fallbackModel" class="field mt-1 w-full num" list="model-aliases" placeholder="none" :disabled="agent.phase > 1" /></label>
@@ -111,7 +147,7 @@ async function toggle(agent: AgentDto) {
           <div v-if="open[agent.key]" class="mt-3 grid gap-4 text-[12.5px] sm:grid-cols-2">
             <div>
               <p class="label">Tools</p>
-              <p class="mt-1 text-ink-2">{{ agent.tools.length ? agent.tools.join(", ") : "None — pure reasoning over supplied input" }}</p>
+              <p class="mt-1 text-ink-2">{{ agent.tools.length ? agent.tools.join(", ") : "None. Pure reasoning over supplied input." }}</p>
               <p class="label mt-3">Allowed</p>
               <ul class="mt-1 list-disc pl-4 text-ink-2"><li v-for="p in agent.permissions.allowed" :key="p">{{ p }}</li></ul>
             </div>

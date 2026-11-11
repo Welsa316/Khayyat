@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { OverviewDto } from "@ra/shared/api-types";
+import type { OverviewDto, PipelineOverviewDto } from "@ra/shared/api-types";
 import { computed } from "vue";
 import EmptyState from "../components/EmptyState.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
@@ -20,6 +20,12 @@ async function runNow() {
   await start.run(() => api.post("/workflow-runs"));
   await reload(true);
 }
+
+const EMPTY_LINE: PipelineOverviewDto = {
+  discoveredToday: 0, qualifiedToday: 0, documentsGenerated24h: 0, packagesPassedQa24h: 0, applicationsInPreparation: 0,
+  applicationsReady: 0, applicationsBlocked: 0, submittedVerified: 0, submittedUnverified: 0, agentFailures24h: 0, activity: [],
+};
+const line = computed(() => data.value?.pipeline ?? EMPTY_LINE);
 
 const funnel = computed(() => {
   const f = data.value?.funnel7d;
@@ -49,14 +55,14 @@ const funnel = computed(() => {
     <!-- What needs Walid comes first. -->
     <section v-if="data.counts.openHumanActions || data.usageBlocks.length || (data.worker && !data.worker.online) || !data.worker" class="mb-6 space-y-2">
       <RouterLink v-if="data.counts.openHumanActions" to="/actions" class="flex items-center justify-between gap-4 rounded-[10px] border border-warn/30 bg-warn-soft px-4 py-3 text-warn">
-        <span class="text-[13.5px] font-medium">{{ data.counts.openHumanActions }} {{ data.counts.openHumanActions === 1 ? "item needs" : "items need" }} you<span v-if="data.counts.highPriorityActions"> — {{ data.counts.highPriorityActions }} high priority</span></span>
+        <span class="text-[13.5px] font-medium">{{ data.counts.openHumanActions }} {{ data.counts.openHumanActions === 1 ? "item needs" : "items need" }} you<span v-if="data.counts.highPriorityActions">, {{ data.counts.highPriorityActions }} high priority</span></span>
         <span class="text-[13px]">Open queue →</span>
       </RouterLink>
       <div v-for="b in data.usageBlocks" :key="b.scope + b.blockedUntil" class="rounded-[10px] border border-line bg-surface px-4 py-3 text-[13px] text-ink-2">
         Agent work paused ({{ b.scope }}) until {{ dateTime(b.blockedUntil) }}. Tasks are preserved and resume automatically.
       </div>
       <div v-if="!data.worker" class="rounded-[10px] border border-line bg-surface px-4 py-3 text-[13px] text-ink-2">
-        No Mac worker has registered yet. Nothing runs until one does — see System for setup.
+        No Mac worker has registered yet. Nothing runs until one does. See System for setup.
       </div>
       <div v-else-if="!data.worker.online" class="rounded-[10px] border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger">
         The Mac worker “{{ data.worker.name }}” is offline (last heartbeat {{ relative(data.worker.lastHeartbeatAt) }}). Queued work waits until it returns.
@@ -68,6 +74,37 @@ const funnel = computed(() => {
       <StatBlock label="New this week" :value="count(data.counts.newJobs7d)" hint="in-scope roles" to="/discovery" />
       <StatBlock label="Awaiting screening" :value="count(data.counts.awaitingTriage + data.counts.awaitingEvaluation)" :hint="`${data.counts.awaitingTriage} triage · ${data.counts.awaitingEvaluation} audit`" to="/discovery" />
       <StatBlock label="Applications" :value="count(data.counts.applicationsSubmitted)" :hint="`submitted · ${data.counts.applicationsReady} ready`" to="/pipeline" />
+    </section>
+
+    <section class="mt-6" aria-labelledby="line-h">
+      <div class="mb-3 flex items-baseline justify-between gap-3">
+        <h2 id="line-h" class="text-[15px] font-semibold">Production line</h2>
+        <RouterLink to="/pipeline" class="text-[13px] text-accent hover:underline">Open the board</RouterLink>
+      </div>
+      <div class="grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <StatBlock label="Discovered today" :value="count(line.discoveredToday)" hint="new in-scope roles" to="/discovery" />
+          <StatBlock label="Qualified today" :value="count(line.qualifiedToday)" hint="cleared the score threshold" to="/discovery" />
+          <StatBlock label="Documents, 24h" :value="count(line.documentsGenerated24h)" hint="resumes and cover letters" />
+          <StatBlock label="Passed QA, 24h" :value="count(line.packagesPassedQa24h)" hint="complete packages" />
+          <StatBlock label="In preparation" :value="count(line.applicationsInPreparation)" hint="research to form prep" to="/pipeline" />
+          <StatBlock label="Ready to submit" :value="count(line.applicationsReady)" hint="waiting on you" to="/pipeline" :tone="line.applicationsReady ? 'ok' : 'neutral'" />
+          <StatBlock label="Blocked" :value="count(line.applicationsBlocked)" hint="need a decision" to="/actions" :tone="line.applicationsBlocked ? 'warn' : 'neutral'" />
+          <StatBlock label="Submitted" :value="count(line.submittedVerified)" :hint="`verified · ${count(line.submittedUnverified)} unverified`" to="/pipeline" />
+          <StatBlock label="Agent failures, 24h" :value="count(line.agentFailures24h)" hint="tasks that gave up" to="/activity" :tone="line.agentFailures24h ? 'danger' : 'neutral'" />
+        </div>
+        <section class="card p-5" aria-labelledby="recent-h">
+          <h3 id="recent-h" class="text-[14px] font-semibold">Recent activity</h3>
+          <p v-if="!line.activity.length" class="mt-3 text-[13px] text-ink-3">No application activity yet. Qualified roles start moving here after the next discovery run.</p>
+          <ol v-else class="mt-3 divide-y divide-line text-[13px]">
+            <li v-for="(a, i) in line.activity" :key="`${a.at}-${i}`" class="py-2">
+              <RouterLink v-if="a.applicationId" :to="`/applications/${a.applicationId}`" class="block rounded-sm text-ink hover:text-accent">{{ a.label }}</RouterLink>
+              <p v-else class="text-ink">{{ a.label }}</p>
+              <p class="mt-0.5 text-[12px] text-ink-3">{{ humanize(a.actor) }} · {{ relative(a.at) }}</p>
+            </li>
+          </ol>
+        </section>
+      </div>
     </section>
 
     <div class="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">

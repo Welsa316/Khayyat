@@ -4,10 +4,13 @@ import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 import ErrorBanner from "../components/ErrorBanner.vue";
 import SkeletonRows from "../components/SkeletonRows.vue";
+import RoutingPill from "../components/RoutingPill.vue";
+import ScoreValue from "../components/ScoreValue.vue";
 import TierBadge from "../components/TierBadge.vue";
 import UiPill from "../components/UiPill.vue";
 import { api } from "../lib/api";
 import { CATEGORY_LABEL, dateOnly, dateTime, humanize, where } from "../lib/format";
+import { applicationTone, LEGITIMACY_TONE, REQUIREMENT_TONE, statusLabel } from "../lib/pipeline";
 import { useAction, useAsync } from "../lib/use-async";
 
 const route = useRoute();
@@ -21,14 +24,23 @@ const FINDING_GROUPS = [
   { kind: "confirmed_qualification", label: "Confirmed qualifications", tone: "ok" },
   { kind: "transferable_qualification", label: "Transferable", tone: "accent" },
   { kind: "gap", label: "Gaps", tone: "warn" },
-  { kind: "missing_information", label: "Missing information — research before applying", tone: "warn" },
-  { kind: "preferred_met", label: "Preferred — met", tone: "neutral" },
-  { kind: "preferred_missing", label: "Preferred — not met", tone: "neutral" },
+  { kind: "missing_information", label: "Missing information, research before applying", tone: "warn" },
+  { kind: "preferred_met", label: "Preferred, met", tone: "neutral" },
+  { kind: "preferred_missing", label: "Preferred, not met", tone: "neutral" },
 ] as const;
 
 const findings = computed(() =>
   FINDING_GROUPS.map((g) => ({ ...g, items: job.value?.evaluation?.findings.filter((f) => f.kind === g.kind) ?? [] })).filter((g) => g.items.length),
 );
+
+const assessments = computed(() => {
+  const all = job.value?.evaluation?.requirementAssessments ?? [];
+  return [
+    { kind: "mandatory", label: "Mandatory", items: all.filter((a) => a.kind === "mandatory") },
+    { kind: "preferred", label: "Preferred", items: all.filter((a) => a.kind === "preferred") },
+  ].filter((g) => g.items.length);
+});
+const REQUIREMENT_LABEL: Record<string, string> = { confirmed: "Confirmed", partial: "Partial", unverified: "Unverified", not_met: "Not met" };
 
 async function dismiss() {
   await action.run(() => api.post(`/jobs/${id.value}/dismiss`, { reason: "Dismissed from dashboard" }));
@@ -67,6 +79,7 @@ async function track() {
       </div>
       <div class="flex flex-wrap gap-2">
         <a v-if="job.sourceUrl" :href="job.sourceUrl" target="_blank" rel="noopener noreferrer" class="btn">Open posting ↗</a>
+        <RouterLink v-if="job.application" :to="`/applications/${job.application.id}`" class="btn btn-primary">Open application</RouterLink>
         <button v-if="!job.application && job.pipelineStatus === 'shortlisted'" class="btn btn-primary" type="button" :disabled="action.pending.value" @click="track">Track application</button>
         <button v-if="job.pipelineStatus !== 'dismissed'" class="btn btn-quiet" type="button" :disabled="action.pending.value" @click="dismiss">Dismiss</button>
         <button v-else class="btn" type="button" :disabled="action.pending.value" @click="restore">Restore</button>
@@ -75,6 +88,65 @@ async function track() {
 
     <div class="grid gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
       <div class="space-y-6">
+        <section v-if="job.evaluation && (job.evaluation.qualificationScore != null || job.evaluation.scoreBreakdown)" class="card p-5" aria-labelledby="score-h">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 id="score-h" class="text-[15px] font-semibold">Qualification score</h2>
+              <p class="mt-1 text-[12.5px] text-ink-3">Points per component, weighted by your scoring settings. Routing decides whether the role enters the application line.</p>
+            </div>
+            <div class="flex items-center gap-3">
+              <ScoreValue :score="job.evaluation.qualificationScore" size="lg" />
+              <RoutingPill :routing="job.evaluation.routing" />
+            </div>
+          </div>
+          <ul v-if="job.evaluation.scoreBreakdown?.components.length" class="mt-5 space-y-4">
+            <li v-for="c in job.evaluation.scoreBreakdown.components" :key="c.key">
+              <div class="flex items-baseline justify-between gap-3 text-[13px]">
+                <span class="font-medium text-ink">{{ c.label }}</span>
+                <span class="num text-ink-2">{{ c.points }}<span class="text-ink-3"> of {{ c.max }}</span></span>
+              </div>
+              <!-- The track is this component's maximum, so the fill is its share of that. -->
+              <span class="mt-1.5 block h-1.5 rounded-full bg-surface-2" role="presentation">
+                <span class="block h-1.5 rounded-full bg-ink" :style="{ width: `${c.max ? Math.max(c.points ? 2 : 0, (c.points / c.max) * 100) : 0}%` }" />
+              </span>
+              <ul v-if="c.reasons.length" class="mt-1.5 list-disc space-y-0.5 pl-4 text-[12.5px] leading-relaxed text-ink-3">
+                <li v-for="r in c.reasons" :key="r">{{ r }}</li>
+              </ul>
+            </li>
+          </ul>
+          <div v-if="job.evaluation.scoreBreakdown?.flags.length" class="mt-5 rounded-lg bg-warn-soft px-3 py-2 text-[12.5px] text-warn">
+            <p class="font-medium">Flags</p>
+            <ul class="mt-1 list-disc pl-4"><li v-for="f in job.evaluation.scoreBreakdown.flags" :key="f">{{ f }}</li></ul>
+          </div>
+          <dl class="mt-5 grid gap-x-4 gap-y-3 border-t border-line pt-4 text-[13px] sm:grid-cols-2">
+            <div>
+              <dt class="label">Employer legitimacy</dt>
+              <dd class="mt-1"><UiPill v-if="job.evaluation.employerLegitimacy" :tone="LEGITIMACY_TONE[job.evaluation.employerLegitimacy] ?? 'neutral'">{{ humanize(job.evaluation.employerLegitimacy) }}</UiPill><span v-else class="text-ink-3">Not assessed</span></dd>
+            </div>
+            <div>
+              <dt class="label">Credibility</dt>
+              <dd class="mt-1 leading-relaxed text-ink-2">{{ job.evaluation.credibility ?? "Not assessed" }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section v-if="assessments.length" class="card p-5" aria-labelledby="req-h">
+          <h2 id="req-h" class="text-[15px] font-semibold">Requirements against your record</h2>
+          <p class="mt-1 text-[12.5px] text-ink-3">Each requirement is checked against verified facts only. Unverified means the record does not say either way.</p>
+          <div v-for="g in assessments" :key="g.kind" class="mt-4">
+            <h3 class="label">{{ g.label }} <span class="num font-normal">({{ g.items.length }})</span></h3>
+            <ul class="mt-2 space-y-2">
+              <li v-for="(a, i) in g.items" :key="i" class="rounded-lg border border-line px-3 py-2">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <p class="min-w-0 flex-1 text-[13.5px] font-medium">{{ a.requirement }}</p>
+                  <UiPill :tone="REQUIREMENT_TONE[a.status] ?? 'neutral'">{{ REQUIREMENT_LABEL[a.status] ?? humanize(a.status) }}</UiPill>
+                </div>
+                <p v-if="a.evidence" class="mt-0.5 text-[12.5px] leading-relaxed text-ink-3">{{ a.evidence }}</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
         <section v-if="job.evaluation" class="card p-5" aria-labelledby="eval-h">
           <div class="flex flex-wrap items-baseline justify-between gap-2">
             <h2 id="eval-h" class="text-[15px] font-semibold">Eligibility audit</h2>
@@ -109,7 +181,7 @@ async function track() {
           </div>
         </section>
         <section v-else class="card p-5 text-[13px] text-ink-3">
-          {{ job.pipelineStatus === "prescreen_rejected" ? "Filtered out before any model saw it:" : job.pipelineStatus === "triage_rejected" ? "The recruiter agent rejected this role at triage." : "Not audited yet — it is queued for the next run's screening budget." }}
+          {{ job.pipelineStatus === "prescreen_rejected" ? "Filtered out before any model saw it:" : job.pipelineStatus === "triage_rejected" ? "The recruiter agent rejected this role at triage." : "Not audited yet. It is queued for the next run's screening budget." }}
           <ul v-if="job.pipelineStatus === 'prescreen_rejected'" class="mt-2 list-disc pl-4 text-ink-2"><li v-for="r in job.prescreenReasons" :key="r">{{ r }}</li></ul>
         </section>
 
@@ -143,7 +215,11 @@ async function track() {
         </section>
         <section v-if="job.application" class="card p-5">
           <h2 class="label">Application</h2>
-          <p class="mt-2 text-[13.5px]"><UiPill tone="accent">{{ humanize(job.application.status) }}</UiPill> <RouterLink to="/pipeline" class="ml-2 text-accent hover:underline">Pipeline →</RouterLink></p>
+          <p class="mt-2 flex flex-wrap items-center gap-2 text-[13.5px]">
+            <UiPill :tone="applicationTone(job.application.status)">{{ statusLabel(job.application.status) }}</UiPill>
+            <RouterLink :to="`/applications/${job.application.id}`" class="text-accent hover:underline">Open the application</RouterLink>
+          </p>
+          <p class="mt-2 text-[12.5px] leading-relaxed text-ink-3">{{ job.application.nextStep }}</p>
         </section>
       </aside>
     </div>

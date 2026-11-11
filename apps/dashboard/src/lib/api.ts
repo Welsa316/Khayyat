@@ -23,7 +23,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok) throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? `Request failed (${res.status}).`);
+  if (!res.ok) {
+    const body = data as { error?: string; issues?: { path: string; message: string }[] } | null;
+    // Validation errors carry the offending field; show it rather than a bare "Invalid request."
+    const issue = body?.issues?.[0];
+    const detail = issue ? ` ${issue.path ? `${issue.path}: ` : ""}${issue.message}` : "";
+    throw new ApiError(res.status, `${body?.error ?? `Request failed (${res.status}).`}${detail}`);
+  }
   return data as T;
 }
 

@@ -1,78 +1,84 @@
 <script setup lang="ts">
-import type { ApplicationDto } from "@ra/shared/api-types";
-import { computed } from "vue";
+import type { PipelineDto } from "@ra/shared/api-types";
+import { computed, ref, watch } from "vue";
 import EmptyState from "../components/EmptyState.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
 import PageHeader from "../components/PageHeader.vue";
+import PipelineCard from "../components/PipelineCard.vue";
 import SkeletonRows from "../components/SkeletonRows.vue";
-import TierBadge from "../components/TierBadge.vue";
 import { api } from "../lib/api";
-import { count, dateOnly } from "../lib/format";
-import { useAction, useAsync } from "../lib/use-async";
+import { count } from "../lib/format";
+import { useAsync } from "../lib/use-async";
 
-const { data, error, loading, reload } = useAsync(() => api.get<{ items: ApplicationDto[] }>("/applications"));
-const action = useAction();
-
-const COLUMNS = [
-  { key: "preparing", label: "Preparing" },
-  { key: "ready_for_review", label: "Ready for you" },
-  { key: "submitted", label: "Submitted" },
-  { key: "interviewing", label: "Interviewing" },
-  { key: "offer", label: "Offer" },
-  { key: "closed_out", label: "Closed", statuses: ["rejected", "withdrawn", "closed"] },
-] as const;
-
-// Allowed moves mirror the API's state machine; "Submitted" is recorded by you after you apply.
-const NEXT: Record<string, { to: string; label: string }[]> = {
-  preparing: [{ to: "ready_for_review", label: "Mark ready" }, { to: "withdrawn", label: "Withdraw" }],
-  ready_for_review: [{ to: "submitted", label: "I submitted it" }, { to: "preparing", label: "Back" }, { to: "withdrawn", label: "Withdraw" }],
-  submitted: [{ to: "interviewing", label: "Interviewing" }, { to: "rejected", label: "Rejected" }, { to: "closed", label: "Close" }],
-  interviewing: [{ to: "offer", label: "Offer" }, { to: "rejected", label: "Rejected" }, { to: "withdrawn", label: "Withdraw" }],
-  offer: [{ to: "closed", label: "Close" }],
-};
-
-const columns = computed(() =>
-  COLUMNS.map((c) => ({
-    ...c,
-    items: (data.value?.items ?? []).filter((a) => ("statuses" in c ? (c.statuses as readonly string[]).includes(a.status) : a.status === c.key)),
-  })),
+const includeTests = ref(false);
+const { data, error, loading, reload } = useAsync(
+  () => api.get<PipelineDto>(`/pipeline${includeTests.value ? "?includeTests=true" : ""}`),
+  { refreshMs: 30_000 },
 );
+watch(includeTests, () => reload());
 
-async function move(app: ApplicationDto, to: string) {
-  await action.run(() => api.patch(`/applications/${app.id}`, { status: to }));
-  await reload(true);
-}
+const columns = computed(() => data.value?.columns ?? []);
+const total = computed(() => columns.value.reduce((n, c) => n + c.applications.length, 0));
+// On a phone the columns that ask something of Walid start open.
+const OPEN_ON_MOBILE = ["blocked", "ready"];
+// Columns that hold several statuses show each card's own status.
+const MIXED = ["documents", "ready_docs", "blocked", "ready", "submitted", "closed"];
 </script>
 
 <template>
-  <PageHeader title="Pipeline" subtitle="Applications you are working on. The system never submits anything — you apply, then record it here. Duplicate applications to the same role are blocked by the database." />
-  <ErrorBanner :message="error ?? action.error.value" @retry="reload()" />
+  <PageHeader title="Pipeline" subtitle="Every application from qualification to outcome. Agents prepare; you submit. Open a card for documents, the form plan and the full history.">
+    <label class="flex items-center gap-2 text-[13px] text-ink-2">
+      <input v-model="includeTests" type="checkbox" class="h-4 w-4 accent-[var(--accent)]" />
+      Include test fixtures
+    </label>
+  </PageHeader>
+  <ErrorBanner :message="error" @retry="reload()" />
   <SkeletonRows v-if="loading && !data" :rows="4" />
-  <EmptyState v-else-if="!data?.items.length" title="No applications yet" body="Open a shortlisted role and choose “Track application”. Resume and cover-letter preparation arrive in Phase 2; submission always stays with you.">
-    <RouterLink to="/shortlist" class="btn btn-primary">Go to the shortlist</RouterLink>
+  <EmptyState
+    v-else-if="data && !total"
+    title="No applications yet"
+    body="Roles that clear the qualification threshold enter the line automatically after the next discovery run. Nothing is ever submitted for you."
+  >
+    <RouterLink to="/discovery" class="btn">Go to discovery</RouterLink>
   </EmptyState>
-  <div v-else class="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
-    <section v-for="col in columns" :key="col.key" class="min-w-0" :aria-label="col.label">
-      <h2 class="mb-2 flex items-center justify-between px-1">
-        <span class="label">{{ col.label }}</span>
-        <span class="num text-[12px] text-ink-3">{{ count(col.items.length) }}</span>
-      </h2>
-      <div class="space-y-2">
-        <article v-for="app in col.items" :key="app.id" class="card p-3">
-          <RouterLink :to="`/jobs/${app.jobId}`" class="flex items-start gap-2 hover:underline">
-            <TierBadge :tier="app.tier" />
-            <span class="min-w-0">
-              <span class="block text-[13px] leading-snug font-medium">{{ app.jobTitle }}</span>
-              <span class="block truncate text-[12px] text-ink-3">{{ app.employer }}</span>
-            </span>
-          </RouterLink>
-          <p class="mt-2 text-[11.5px] text-ink-3">{{ app.submittedAt ? `Submitted ${dateOnly(app.submittedAt)}` : `Updated ${dateOnly(app.updatedAt)}` }}</p>
-          <div v-if="NEXT[app.status]" class="mt-2 flex flex-wrap gap-1">
-            <button v-for="n in NEXT[app.status]" :key="n.to" type="button" class="btn h-7 px-2 text-[12px]" :disabled="action.pending.value" @click="move(app, n.to)">{{ n.label }}</button>
-          </div>
-        </article>
-        <p v-if="!col.items.length" class="rounded-lg border border-dashed border-line px-3 py-4 text-center text-[12px] text-ink-3">Empty</p>
+
+  <template v-else-if="data">
+    <!-- Desktop: a horizontal board that scrolls inside itself, never the page. -->
+    <div class="hidden lg:block">
+      <div class="-mx-1 overflow-x-auto overscroll-x-contain px-1 pb-3" role="region" aria-label="Application board" tabindex="0">
+        <div class="flex items-start gap-3">
+          <section v-for="col in columns" :key="col.key" class="flex w-[272px] shrink-0 flex-col rounded-[10px] bg-surface-2 p-2" :aria-labelledby="`col-${col.key}`">
+            <h2 :id="`col-${col.key}`" class="mb-2 flex items-center justify-between px-1.5 pt-1">
+              <span class="label" :class="col.key === 'blocked' && col.applications.length ? 'text-danger' : ''">{{ col.label }}</span>
+              <span class="num text-[12px] text-ink-3">{{ count(col.applications.length) }}</span>
+            </h2>
+            <ul class="space-y-2">
+              <li v-for="app in col.applications" :key="app.id"><PipelineCard :app="app" :show-status="MIXED.includes(col.key)" /></li>
+            </ul>
+            <p v-if="!col.applications.length" class="rounded-lg border border-dashed border-line-strong px-3 py-4 text-center text-[12px] text-ink-3">Empty</p>
+          </section>
+        </div>
       </div>
-    </section>
-  </div>
+    </div>
+
+    <!-- Mobile and tablet: one collapsible section per column. -->
+    <div class="space-y-2 lg:hidden">
+      <details v-for="col in columns" :key="col.key" class="card group" :open="OPEN_ON_MOBILE.includes(col.key) && col.applications.length > 0">
+        <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+          <span class="text-[14px] font-medium" :class="col.key === 'blocked' && col.applications.length ? 'text-danger' : 'text-ink'">{{ col.label }}</span>
+          <span class="flex items-center gap-2">
+            <span class="num rounded bg-surface-2 px-1.5 text-[12px] text-ink-2">{{ count(col.applications.length) }}</span>
+            <span class="text-[12px] text-ink-3 group-open:hidden">Show</span>
+            <span class="hidden text-[12px] text-ink-3 group-open:inline">Hide</span>
+          </span>
+        </summary>
+        <div class="border-t border-line p-3">
+          <ul v-if="col.applications.length" class="space-y-2">
+            <li v-for="app in col.applications" :key="app.id"><PipelineCard :app="app" :show-status="MIXED.includes(col.key)" /></li>
+          </ul>
+          <p v-else class="py-2 text-center text-[12.5px] text-ink-3">Nothing here.</p>
+        </div>
+      </details>
+    </div>
+  </template>
 </template>

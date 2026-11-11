@@ -54,6 +54,8 @@ const themes: { value: ThemeChoice; label: string }[] = [
 function isActive(name: string) {
   if (name === "activity") return route.name === "activity" || route.name === "run";
   if (name === "discovery") return route.name === "discovery" || route.name === "job";
+  if (name === "pipeline") return route.name === "pipeline" || route.name === "application";
+  if (name === "profile") return route.name === "profile" || route.name === "facts";
   return route.name === name;
 }
 </script>

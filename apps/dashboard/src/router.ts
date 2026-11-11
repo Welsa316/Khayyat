@@ -12,6 +12,7 @@ export const NAV = [
     { name: "shortlist", label: "Shortlist", path: "/shortlist" },
     { name: "discovery", label: "Discovery", path: "/discovery" },
     { name: "pipeline", label: "Pipeline", path: "/pipeline" },
+    { name: "communications", label: "Communications", path: "/communications" },
   ] },
   { group: "Agents", items: [
     { name: "activity", label: "Activity", path: "/activity" },
@@ -20,6 +21,8 @@ export const NAV = [
   { group: "Configure", items: [
     { name: "profile", label: "Candidate", path: "/profile" },
     { name: "scheduling", label: "Scheduling", path: "/scheduling" },
+    { name: "watchlist", label: "Watchlist", path: "/watchlist" },
+    { name: "settings", label: "Settings", path: "/settings" },
   ] },
   { group: "Insight", items: [
     { name: "metrics", label: "Metrics", path: "/metrics" },
@@ -38,10 +41,15 @@ export const router = createRouter({
     { path: "/discovery", name: "discovery", component: () => import("./views/DiscoveryView.vue"), meta: { title: "Discovery" } },
     { path: "/jobs/:id", name: "job", component: () => import("./views/JobView.vue"), meta: { title: "Job" } },
     { path: "/pipeline", name: "pipeline", component: () => import("./views/PipelineView.vue"), meta: { title: "Pipeline" } },
+    { path: "/applications/:id", name: "application", component: () => import("./views/ApplicationView.vue"), meta: { title: "Application" } },
+    { path: "/communications", name: "communications", component: () => import("./views/CommunicationsView.vue"), meta: { title: "Communications" } },
     { path: "/activity", name: "activity", component: () => import("./views/ActivityView.vue"), meta: { title: "Activity" } },
     { path: "/activity/:runId", name: "run", component: () => import("./views/RunView.vue"), meta: { title: "Run" } },
     { path: "/agents", name: "agents", component: () => import("./views/AgentsView.vue"), meta: { title: "Team" } },
     { path: "/profile", name: "profile", component: () => import("./views/ProfileView.vue"), meta: { title: "Candidate" } },
+    { path: "/profile/facts", name: "facts", component: () => import("./views/FactsView.vue"), meta: { title: "Verified facts" } },
+    { path: "/watchlist", name: "watchlist", component: () => import("./views/WatchlistView.vue"), meta: { title: "Watchlist" } },
+    { path: "/settings", name: "settings", component: () => import("./views/SettingsView.vue"), meta: { title: "Settings" } },
     { path: "/scheduling", name: "scheduling", component: () => import("./views/SchedulingView.vue"), meta: { title: "Scheduling" } },
     { path: "/metrics", name: "metrics", component: () => import("./views/MetricsView.vue"), meta: { title: "Metrics" } },
     { path: "/system", name: "system", component: () => import("./views/SystemView.vue"), meta: { title: "System" } },
@@ -50,7 +58,7 @@ export const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
-  document.title = `${(to.meta.title as string) ?? "Agency"} — Recruitment operations`;
+  document.title = `${(to.meta.title as string) ?? "Agency"} · Recruitment operations`;
   if (to.meta.public) return true;
   if (authenticated === null) {
     try {
