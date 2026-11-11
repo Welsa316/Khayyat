@@ -33,8 +33,11 @@ export const chiefOfStaff: AgentDefinition<DailyReportInput, DailyReportOutput> 
     "Orchestrator. Scheduling, delegation, dependencies, limits, retries and failure detection run as deterministic code; this agent writes the daily operational report.",
   phase: 1,
   taskKind: "daily_report",
-  model: "fable",
-  fallbackModel: "opus",
+  // Sonnet, not Fable: Anthropic's docs say Fable usage "can bill to usage
+  // credits" on some plans, and this system must never incur a charge. Fable
+  // can be selected on the Team page once extra usage is confirmed off.
+  model: "sonnet",
+  fallbackModel: null,
   effort: "medium",
   tools: [],
   permissions: {
