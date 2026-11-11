@@ -3,4 +3,4 @@
     "dev": "tsx --env-file-if-exists=../../.env src/main.ts",
     "build": "node build.mjs"
   },
-  "dependencies": { "@ra/agent-runtime": "*", "@ra/agents": "*", "@ra/job-scoring": "*", "@ra/shared": "*", "zod": "^4.6.7" } }
+  "dependencies": { "@ra/agent-runtime": "*", "@ra/agents": "*", "@ra/document-engine": "*", "@ra/job-scoring": "*", "@ra/shared": "*", "zod": "^4.6.7" } }

@@ -1,12 +1,13 @@
 import os from "node:os";
-import { runAgent, type ClaudeRuntimeOptions } from "@ra/agent-runtime";
-import { getAgent } from "@ra/agents";
-import type { ClaimedTask, ExecutionReport, TaskKind } from "@ra/shared";
+import type { ClaudeRuntimeOptions } from "@ra/agent-runtime";
+import { TASK_KINDS, type ClaimedTask, type TaskKind } from "@ra/shared";
 import { ApiClient, ApiError } from "./api-client.js";
 import { probeClaude, type ClaudeStatus, type WorkerConfig } from "./config.js";
-import { discoveryTaskInputSchema, runDiscovery } from "./discovery/run-discovery.js";
+import { deterministicExecution, runTask } from "./handlers.js";
 
-const ALL_KINDS: TaskKind[] = ["discovery_fetch", "recruiter_triage", "eligibility_evaluation", "daily_report"];
+const ALL_KINDS: readonly TaskKind[] = TASK_KINDS;
+/** Kinds that need no Claude call and keep running while Claude is signed out. */
+const DETERMINISTIC_KINDS: TaskKind[] = ["discovery_fetch", "browser_preparation"];
 const HEARTBEAT_MS = 30_000;
 const CLAUDE_REPROBE_MS = 10 * 60_000;
 const IDLE_POLL_MS = 15_000;
@@ -24,15 +25,6 @@ interface RunningTask {
   done: Promise<void>;
 }
 
-function deterministicExecution(startedAt: Date, resultExcerpt: string | null): ExecutionReport {
-  const finished = new Date();
-  return {
-    executor: "deterministic", modelRequested: null, modelsUsed: [], authSource: null, sessionId: null,
-    startedAt: startedAt.toISOString(), finishedAt: finished.toISOString(), durationMs: finished.getTime() - startedAt.getTime(),
-    numTurns: null, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheCreationTokens: null,
-    notionalCostUsd: null, exitCode: 0, resultExcerpt,
-  };
-}
 
 export class Worker {
   private readonly api: ApiClient;
@@ -52,9 +44,14 @@ export class Worker {
     return { claudeBin: this.config.claudeBin, oauthToken: this.config.claudeOauthToken, allowedAuthSources: this.config.allowedAuthSources };
   }
 
-  /** Agent work is only claimed when Claude can authenticate; discovery always can. */
+  /**
+   * Agent work is only claimed when Claude can authenticate; deterministic work
+   * always can. One browser window is prepared at a time.
+   */
   private kinds(): TaskKind[] {
-    return this.claude.loggedIn ? ALL_KINDS : ["discovery_fetch"];
+    const base = this.claude.loggedIn ? [...ALL_KINDS] : DETERMINISTIC_KINDS;
+    const browserBusy = [...this.running.values()].some((r) => r.task.kind === "browser_preparation");
+    return base.filter((k) => !(browserBusy && k === "browser_preparation"));
   }
 
   private async refreshClaude(): Promise<void> {
@@ -154,26 +151,16 @@ export class Worker {
 
     const startedAt = new Date();
     try {
-      if (task.kind === "discovery_fetch") {
-        const input = discoveryTaskInputSchema.parse(task.input);
-        const output = await runDiscovery(input, (m) => log(m), entry.abort.signal);
-        if (entry.released) return;
-        const ok = output.sources.filter((s) => s.status === "ok").length;
-        await this.api.complete(
-          task.taskId,
-          task.leaseToken,
-          deterministicExecution(startedAt, `${ok}/${output.sources.length} sources fetched, ${output.postings.length} postings in a category`),
-          output,
-        );
-        log(`completed ${task.taskId}: ${output.postings.length} postings submitted`);
-        return;
-      }
-      if (!task.agent) throw new Error(`task ${task.kind} has no agent configuration`);
-      const result = await runAgent(getAgent(task.agent.key), task.agent, task.input, this.runtime, entry.abort.signal);
+      const result = await runTask(task, { api: this.api, runtime: this.runtime, log: (m) => log(m), signal: entry.abort.signal });
       if (entry.released) return;
       if (result.ok) {
         await this.api.complete(task.taskId, task.leaseToken, result.execution, result.output);
-        log(`completed ${task.taskId} in ${Math.round(result.execution.durationMs / 1000)}s using ${result.execution.modelsUsed.join(", ") || "?"} (auth: ${result.execution.authSource})`);
+        const x = result.execution;
+        log(
+          x.executor === "agent"
+            ? `completed ${task.taskId} in ${Math.round(x.durationMs / 1000)}s using ${x.modelsUsed.join(", ") || "?"} (auth: ${x.authSource})`
+            : `completed ${task.taskId}: ${x.resultExcerpt ?? "done"}`,
+        );
       } else {
         await this.api.fail(task.taskId, {
           leaseToken: task.leaseToken,

@@ -1,7 +1,10 @@
 // Verify Claude authentication and model selection on this Mac, through the
 // exact runtime the worker uses (stripped env, --safe-mode, --json-schema).
 //
-//   npm run worker:check-claude                 # haiku, sonnet, opus, fable
+//   npm run worker:check-claude                 # haiku, sonnet, opus
+//
+// Fable is never in the default list: in -p mode Claude Code bills a Fable
+// request to usage credits without asking once the plan's Fable share is used.
 //   npm run worker:check-claude -- sonnet opus  # specific aliases
 //
 // Each alias costs one tiny structured call against the subscription.
@@ -14,7 +17,7 @@ import { runClaude, toCliJsonSchema } from "@ra/agent-runtime";
 import { z } from "zod";
 
 const exec = promisify(execFile);
-const aliases = process.argv.slice(2).length ? process.argv.slice(2) : ["haiku", "sonnet", "opus", "fable"];
+const aliases = process.argv.slice(2).length ? process.argv.slice(2) : ["haiku", "sonnet", "opus"];
 
 async function keychainToken(): Promise<string | null> {
   try {

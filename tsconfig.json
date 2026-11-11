@@ -5,6 +5,7 @@
     "agents/**/*.ts",
     "apps/api/src/**/*.ts",
     "apps/local-worker/src/**/*.ts",
+    "apps/mock-employer/src/**/*.ts",
     "scripts/**/*.ts",
     "vitest.config.ts",
     ".railway/*.ts"

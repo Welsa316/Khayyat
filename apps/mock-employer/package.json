@@ -1,0 +1,4 @@
+{ "name": "@ra/mock-employer", "version": "0.1.0", "private": true, "type": "module",
+  "description": "A local mock employer (Greenhouse-compatible questions API, application form and sandbox submission API) for tests and the Phase 2 acceptance run. Never used with a real employer.",
+  "exports": { ".": "./src/server.ts" },
+  "scripts": { "start": "tsx src/main.ts" } }

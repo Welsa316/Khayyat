@@ -74,6 +74,16 @@ export class ApiClient {
     await this.request("POST", `/api/worker/tasks/${taskId}/release`, { leaseToken }, 2);
   }
 
+  /** A QA-passed PDF for the browser lane (only while this worker leases that application's browser task). */
+  async documentPdf(documentId: string): Promise<Buffer> {
+    const res = await fetch(`${this.baseUrl}/api/worker/documents/${documentId}/pdf`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (!res.ok) throw new ApiError(res.status, `document ${documentId}: HTTP ${res.status}`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+
   async log(event: string, detail = ""): Promise<void> {
     await this.request("POST", "/api/worker/log", { event, detail }, 2).catch(() => undefined);
   }

@@ -2,13 +2,14 @@ import { prescreen, type PrescreenConfig } from "@ra/job-scoring";
 import { canonicalPostingSchema, type DiscoveryOutput } from "@ra/shared";
 import { z } from "zod";
 import { ADAPTERS, BoardNotFoundError, type SourceRef } from "./adapters.js";
+import { EXTRA_ADAPTERS, type ExtraSourceRef } from "./adapters-extra.js";
 import { truncate } from "./text.js";
 
 export const discoveryTaskInputSchema = z.object({
   sources: z.array(
     z.object({
       sourceId: z.string().uuid(),
-      adapter: z.enum(["greenhouse", "lever", "ashby"]),
+      adapter: z.enum(["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "jsonld"]),
       boardToken: z.string(),
       displayName: z.string(),
     }),
@@ -29,10 +30,13 @@ const REJECTED_DESCRIPTION_MAX = 600;
  */
 export async function runDiscovery(input: DiscoveryTaskInput, log: (msg: string) => void, signal?: AbortSignal): Promise<DiscoveryOutput> {
   const output: DiscoveryOutput = { sources: [], postings: [] };
-  for (const source of input.sources as SourceRef[]) {
+  for (const source of input.sources as (SourceRef | ExtraSourceRef)[]) {
     if (signal?.aborted) throw new Error("discovery cancelled");
     try {
-      const postings = await ADAPTERS[source.adapter](source);
+      const postings =
+        source.adapter in ADAPTERS
+          ? await ADAPTERS[(source as SourceRef).adapter](source as SourceRef)
+          : await EXTRA_ADAPTERS[(source as ExtraSourceRef).adapter](source as ExtraSourceRef);
       let relevant = 0;
       for (const posting of postings) {
         const result = prescreen(posting, input.prescreen);
@@ -59,7 +63,7 @@ export async function runDiscovery(input: DiscoveryTaskInput, log: (msg: string)
       });
       log(`  ${source.displayName}: ${postings.length} postings, ${relevant} in a category`);
     } catch (err) {
-      const notFound = err instanceof BoardNotFoundError;
+      const notFound = err instanceof BoardNotFoundError || (err as { notFound?: boolean }).notFound === true;
       output.sources.push({
         sourceId: source.sourceId,
         status: notFound ? "not_found" : "error",
