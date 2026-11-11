@@ -1,0 +1,449 @@
+import type { ExecutionReport, FailRequest, TaskKind } from "@ra/shared";
+import { audit, openHumanAction } from "./audit.js";
+import { withTransaction, type Db, type DbClient, type Queryable } from "./pool.js";
+
+// Postgres-backed work queue.
+//
+// Guarantees:
+// - A task is leased by at most one worker at a time (advisory lock around
+//   claim + row lock), and only that lease token can complete or fail it.
+// - Results are applied in the same transaction that marks the task done, so a
+//   crash never leaves half-applied output behind.
+// - Usage-limit and auth pauses defer the task without consuming an attempt.
+// - Lost leases (crash, sleep, kill -9) are recovered and count as an attempt,
+//   so a task that kills its worker cannot loop forever.
+
+const CLAIM_LOCK_ID = 7_310_403;
+
+export class LeaseLostError extends Error {
+  constructor(taskId: string) {
+    super(`Lease for task ${taskId} is no longer held — another attempt may own it.`);
+  }
+}
+
+export interface NewTask {
+  workflowRunId: string;
+  kind: TaskKind;
+  agentKey: string | null;
+  input: unknown;
+  idempotencyKey: string;
+  priority?: number;
+  maxAttempts?: number;
+  dependsOn?: string[];
+}
+
+/** Insert a task once; repeated calls with the same idempotency key are no-ops. */
+export async function createTask(db: Queryable, task: NewTask): Promise<{ id: string; created: boolean }> {
+  const inserted = await db.query<{ id: string }>(
+    `INSERT INTO tasks (workflow_run_id, kind, agent_key, input, idempotency_key, priority, max_attempts)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (idempotency_key) DO NOTHING
+     RETURNING id`,
+    [
+      task.workflowRunId,
+      task.kind,
+      task.agentKey,
+      JSON.stringify(task.input),
+      task.idempotencyKey,
+      task.priority ?? 0,
+      task.maxAttempts ?? 3,
+    ],
+  );
+  if (inserted.rows[0]) {
+    for (const dep of task.dependsOn ?? []) {
+      await db.query(`INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [
+        inserted.rows[0].id,
+        dep,
+      ]);
+    }
+    return { id: inserted.rows[0].id, created: true };
+  }
+  const existing = await db.query<{ id: string }>(`SELECT id FROM tasks WHERE idempotency_key = $1`, [task.idempotencyKey]);
+  return { id: existing.rows[0]!.id, created: false };
+}
+
+export interface ClaimedRow {
+  id: string;
+  kind: TaskKind;
+  agent_key: string | null;
+  attempts: number;
+  input: unknown;
+  lease_token: string;
+  lease_expires_at: Date;
+  workflow_run_id: string;
+}
+
+// Usage-limit scope for an agent's model, mirrored from @ra/shared modelFamily().
+const FAMILY_SQL = `CASE
+  WHEN a.model ILIKE '%fable%' THEN 'fable'
+  WHEN a.model ILIKE '%opus%' THEN 'opus'
+  WHEN a.model ILIKE '%sonnet%' THEN 'sonnet'
+  WHEN a.model ILIKE '%haiku%' THEN 'haiku'
+  ELSE lower(a.model) END`;
+
+/**
+ * Lease the highest-priority runnable task for this worker, honoring: task
+ * kinds the worker supports, dependencies, the global concurrency cap,
+ * per-agent concurrency and daily run limits, disabled agents, and active
+ * usage/auth pauses. Returns null when nothing is runnable.
+ */
+export async function claimTask(
+  db: Db,
+  opts: { workerId: string; kinds: TaskKind[]; leaseSeconds: number; globalMaxConcurrency: number; timezone: string },
+): Promise<ClaimedRow | null> {
+  return withTransaction(db, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock($1)", [CLAIM_LOCK_ID]);
+    const leased = await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM tasks WHERE status = 'leased'`);
+    if (leased.rows[0]!.n >= opts.globalMaxConcurrency) return null;
+
+    const { rows } = await client.query<ClaimedRow>(
+      `WITH day AS (
+         SELECT (date_trunc('day', now() AT TIME ZONE $4) AT TIME ZONE $4) AS start
+       ),
+       pick AS (
+         SELECT t.id
+           FROM tasks t
+           LEFT JOIN agent_configs a ON a.agent_key = t.agent_key
+          WHERE t.status IN ('queued', 'deferred')
+            AND t.not_before <= now()
+            AND t.attempts < t.max_attempts
+            AND t.kind = ANY($2::text[])
+            AND (t.agent_key IS NULL OR a.enabled)
+            AND NOT EXISTS (
+              SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_task_id
+               WHERE d.task_id = t.id AND p.status NOT IN ('succeeded', 'failed', 'cancelled'))
+            AND (t.agent_key IS NULL OR NOT EXISTS (
+              SELECT 1 FROM usage_blocks b
+               WHERE b.cleared_at IS NULL AND b.blocked_until > now()
+                 AND b.scope IN ('all', 'auth', 'model:' || ${FAMILY_SQL})))
+            AND (t.agent_key IS NULL OR (
+              SELECT count(*) FROM tasks l WHERE l.status = 'leased' AND l.agent_key = t.agent_key) < a.max_concurrency)
+            AND (t.agent_key IS NULL OR (
+              SELECT count(*) FROM task_executions e, day
+               WHERE e.agent_key = t.agent_key AND e.started_at >= day.start
+                 AND e.status <> 'released') < a.daily_run_limit)
+          ORDER BY t.priority DESC, t.created_at
+          LIMIT 1
+          FOR UPDATE OF t SKIP LOCKED
+       )
+       UPDATE tasks t
+          SET status = 'leased',
+              attempts = t.attempts + 1,
+              lease_token = gen_random_uuid(),
+              lease_worker_id = $1,
+              lease_expires_at = now() + make_interval(secs => $3)
+         FROM pick
+        WHERE t.id = pick.id
+       RETURNING t.id, t.kind, t.agent_key, t.attempts, t.input, t.lease_token, t.lease_expires_at, t.workflow_run_id`,
+      [opts.workerId, opts.kinds, opts.leaseSeconds, opts.timezone],
+    );
+    const task = rows[0];
+    if (!task) return null;
+
+    const agent = task.agent_key
+      ? (await client.query<{ model: string }>(`SELECT model FROM agent_configs WHERE agent_key = $1`, [task.agent_key])).rows[0]
+      : undefined;
+    await client.query(
+      `INSERT INTO task_executions (task_id, attempt, worker_id, executor, agent_key, model_requested, status)
+       VALUES ($1, $2, $3, $4, $5, $6, 'running')`,
+      [task.id, task.attempts, opts.workerId, task.agent_key ? "agent" : "deterministic", task.agent_key, agent?.model ?? null],
+    );
+    await audit(client, {
+      actorType: "worker",
+      actorId: opts.workerId,
+      action: "task.claimed",
+      entityType: "task",
+      entityId: task.id,
+      details: { kind: task.kind, attempt: task.attempts, agent: task.agent_key },
+    });
+    return task;
+  });
+}
+
+/** Lock the task row and confirm the caller still holds its lease. */
+async function lockLeasedTask(client: DbClient, taskId: string, leaseToken: string) {
+  const { rows } = await client.query<{ id: string; kind: TaskKind; attempts: number; max_attempts: number; agent_key: string | null; workflow_run_id: string; input: unknown }>(
+    `SELECT id, kind, attempts, max_attempts, agent_key, workflow_run_id, input
+       FROM tasks WHERE id = $1 AND status = 'leased' AND lease_token = $2 FOR UPDATE`,
+    [taskId, leaseToken],
+  );
+  if (!rows[0]) throw new LeaseLostError(taskId);
+  return rows[0];
+}
+
+export async function extendLease(db: Db, taskId: string, leaseToken: string, leaseSeconds: number): Promise<Date> {
+  const { rows } = await db.query<{ lease_expires_at: Date }>(
+    `UPDATE tasks SET lease_expires_at = now() + make_interval(secs => $3)
+      WHERE id = $1 AND status = 'leased' AND lease_token = $2
+      RETURNING lease_expires_at`,
+    [taskId, leaseToken, leaseSeconds],
+  );
+  if (!rows[0]) throw new LeaseLostError(taskId);
+  return rows[0].lease_expires_at;
+}
+
+async function finishExecution(
+  client: DbClient,
+  taskId: string,
+  attempt: number,
+  status: string,
+  execution: ExecutionReport,
+  errorMessage: string | null,
+): Promise<string> {
+  const { rows } = await client.query<{ id: string }>(
+    `UPDATE task_executions
+        SET status = $3, finished_at = $4, duration_ms = $5, models_used = $6, auth_source = $7,
+            session_id = $8, num_turns = $9, input_tokens = $10, output_tokens = $11,
+            cache_read_tokens = $12, cache_creation_tokens = $13, notional_cost_usd = $14,
+            exit_code = $15, result_excerpt = $16, error_message = $17
+      WHERE task_id = $1 AND attempt = $2
+      RETURNING id`,
+    [
+      taskId,
+      attempt,
+      status,
+      execution.finishedAt,
+      execution.durationMs,
+      execution.modelsUsed,
+      execution.authSource,
+      execution.sessionId,
+      execution.numTurns,
+      execution.inputTokens,
+      execution.outputTokens,
+      execution.cacheReadTokens,
+      execution.cacheCreationTokens,
+      execution.notionalCostUsd,
+      execution.exitCode,
+      execution.resultExcerpt?.slice(0, 4000) ?? null,
+      errorMessage,
+    ],
+  );
+  return rows[0]!.id;
+}
+
+export interface CompletionContext {
+  client: DbClient;
+  task: { id: string; kind: TaskKind; agent_key: string | null; workflow_run_id: string; input: unknown };
+  executionId: string;
+}
+
+/**
+ * Complete a leased task. `apply` writes the task's results using the same
+ * transaction; if it throws, nothing is committed and the lease stays held.
+ */
+export async function completeTask(
+  db: Db,
+  args: {
+    taskId: string;
+    leaseToken: string;
+    execution: ExecutionReport;
+    output: unknown;
+    /** Writes the results; may return a compact summary to store instead of the raw output. */
+    apply: (ctx: CompletionContext) => Promise<unknown>;
+  },
+): Promise<void> {
+  await withTransaction(db, async (client) => {
+    const task = await lockLeasedTask(client, args.taskId, args.leaseToken);
+    const executionId = await finishExecution(client, task.id, task.attempts, "succeeded", args.execution, null);
+    const summary = await args.apply({ client, task, executionId });
+    await client.query(
+      `UPDATE tasks SET status = 'succeeded', output = $2, lease_token = NULL, lease_expires_at = NULL,
+              lease_worker_id = NULL, finished_at = now(), last_error = NULL, last_error_kind = NULL
+        WHERE id = $1`,
+      [task.id, JSON.stringify(summary ?? args.output ?? null)],
+    );
+    await client.query(`UPDATE workflow_runs SET last_progress_at = now() WHERE id = $1`, [task.workflow_run_id]);
+    await audit(client, { actorType: "worker", action: "task.succeeded", entityType: "task", entityId: task.id, details: { kind: task.kind, attempt: task.attempts } });
+  });
+}
+
+const EXECUTION_STATUS: Record<FailRequest["failureKind"], string> = {
+  failed: "failed",
+  timed_out: "timed_out",
+  invalid_output: "invalid_output",
+  usage_limited: "usage_limited",
+  auth_error: "auth_error",
+};
+
+export interface FailOutcome {
+  status: "queued" | "deferred" | "failed";
+  notBefore: Date | null;
+}
+
+/**
+ * Record a failed attempt and decide what happens next:
+ * - usage_limited: defer until the reported reset, attempt refunded, pause the
+ *   model family (or everything) so other tasks don't hit the same wall.
+ * - auth_error: defer, attempt refunded, pause all agent work, ask the human.
+ * - anything else: retry with exponential backoff until max_attempts, then
+ *   fail permanently and open a human action.
+ */
+export async function failTask(db: Db, args: { taskId: string } & FailRequest): Promise<FailOutcome> {
+  return withTransaction(db, async (client) => {
+    const task = await lockLeasedTask(client, args.taskId, args.leaseToken);
+    await finishExecution(client, task.id, task.attempts, EXECUTION_STATUS[args.failureKind], args.execution, args.message.slice(0, 4000));
+
+    let outcome: FailOutcome;
+    if (args.failureKind === "usage_limited" || args.failureKind === "auth_error") {
+      const fallbackMinutes = args.failureKind === "auth_error" ? 15 : 60;
+      const parsed = args.retryAt ? new Date(args.retryAt) : null;
+      const notBefore =
+        parsed && !Number.isNaN(parsed.getTime()) && parsed.getTime() > Date.now()
+          ? parsed
+          : new Date(Date.now() + fallbackMinutes * 60_000);
+      const scope = args.failureKind === "auth_error" ? "auth" : (args.limitScope ?? "all");
+      await client.query(
+        `INSERT INTO usage_blocks (scope, message, blocked_until, task_id) VALUES ($1, $2, $3, $4)`,
+        [scope, args.message.slice(0, 1000), notBefore, task.id],
+      );
+      await client.query(
+        `UPDATE tasks SET status = 'deferred', attempts = attempts - 1, not_before = $2,
+                lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL,
+                last_error = $3, last_error_kind = $4
+          WHERE id = $1`,
+        [task.id, notBefore, args.message.slice(0, 2000), args.failureKind],
+      );
+      await openHumanAction(client, {
+        kind: args.failureKind === "auth_error" ? "auth_required" : "usage_limit",
+        title: args.failureKind === "auth_error" ? "Claude CLI on the Mac needs authentication" : `Claude usage limit reached (${scope})`,
+        detail:
+          args.failureKind === "auth_error"
+            ? `Agent tasks are paused until the worker can authenticate. Last error: ${args.message.slice(0, 500)}`
+            : `Agent tasks in scope "${scope}" are paused until ${notBefore.toISOString()}. Task state is preserved and will resume automatically. Message: ${args.message.slice(0, 300)}`,
+        priority: "high",
+        dedupeKey: `${args.failureKind}:${scope}`,
+        taskId: task.id,
+      });
+      outcome = { status: "deferred", notBefore };
+    } else if (task.attempts < task.max_attempts) {
+      const backoffSeconds = Math.min(60 * 2 ** (task.attempts - 1), 1800);
+      const notBefore = new Date(Date.now() + backoffSeconds * 1000);
+      await client.query(
+        `UPDATE tasks SET status = 'queued', not_before = $2, lease_token = NULL, lease_expires_at = NULL,
+                lease_worker_id = NULL, last_error = $3, last_error_kind = $4
+          WHERE id = $1`,
+        [task.id, notBefore, args.message.slice(0, 2000), args.failureKind],
+      );
+      outcome = { status: "queued", notBefore };
+    } else {
+      await client.query(
+        `UPDATE tasks SET status = 'failed', lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL,
+                last_error = $2, last_error_kind = $3, finished_at = now()
+          WHERE id = $1`,
+        [task.id, args.message.slice(0, 2000), args.failureKind],
+      );
+      await openHumanAction(client, {
+        kind: "task_failed",
+        title: `${task.kind.replace(/_/g, " ")} failed after ${task.attempts} attempts`,
+        detail: args.message.slice(0, 1000),
+        priority: "normal",
+        dedupeKey: `task_failed:${task.id}`,
+        taskId: task.id,
+        workflowRunId: task.workflow_run_id,
+      });
+      outcome = { status: "failed", notBefore: null };
+    }
+    await client.query(`UPDATE workflow_runs SET last_progress_at = now() WHERE id = $1`, [task.workflow_run_id]);
+    await audit(client, {
+      actorType: "worker",
+      action: `task.${args.failureKind}`,
+      entityType: "task",
+      entityId: task.id,
+      details: { attempt: task.attempts, outcome: outcome.status, message: args.message.slice(0, 300) },
+    });
+    return outcome;
+  });
+}
+
+/** Graceful shutdown: hand the task back without consuming the attempt. */
+export async function releaseTask(db: Db, taskId: string, leaseToken: string): Promise<void> {
+  await withTransaction(db, async (client) => {
+    const task = await lockLeasedTask(client, taskId, leaseToken);
+    await client.query(
+      `UPDATE task_executions SET status = 'released', finished_at = now(), error_message = 'released by worker shutdown'
+        WHERE task_id = $1 AND attempt = $2`,
+      [task.id, task.attempts],
+    );
+    await client.query(
+      `UPDATE tasks SET status = 'queued', attempts = attempts - 1, lease_token = NULL, lease_expires_at = NULL,
+              lease_worker_id = NULL, not_before = now()
+        WHERE id = $1`,
+      [task.id],
+    );
+    await audit(client, { actorType: "worker", action: "task.released", entityType: "task", entityId: task.id });
+  });
+}
+
+async function recoverLeases(db: Db, where: string, params: unknown[], reason: string, actor: string): Promise<number> {
+  return withTransaction(db, async (client) => {
+    const reasonParam = `$${params.length + 1}`;
+    const { rows } = await client.query<{ id: string; attempts: number; max_attempts: number; kind: string; workflow_run_id: string }>(
+      `UPDATE tasks
+          SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
+              finished_at = CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END,
+              lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL, not_before = now(),
+              last_error = ${reasonParam}, last_error_kind = 'lease_expired'
+        WHERE status = 'leased' AND ${where}
+        RETURNING id, attempts, max_attempts, kind, workflow_run_id`,
+      [...params, reason],
+    );
+    for (const task of rows) {
+      await client.query(
+        `UPDATE task_executions SET status = 'failed', finished_at = now(), error_message = $3
+          WHERE task_id = $1 AND attempt = $2 AND status = 'running'`,
+        [task.id, task.attempts, reason],
+      );
+      if (task.attempts >= task.max_attempts) {
+        await openHumanAction(client, {
+          kind: "task_failed",
+          title: `${task.kind.replace(/_/g, " ")} failed: worker repeatedly lost the task`,
+          detail: "The worker stopped mid-task on every attempt. Check the worker log (~/Library/Logs/recruitment-agency/worker.log).",
+          dedupeKey: `task_failed:${task.id}`,
+          taskId: task.id,
+          workflowRunId: task.workflow_run_id,
+        });
+      }
+      await audit(client, {
+        actorType: actor === "system" ? "system" : "worker",
+        actorId: actor === "system" ? null : actor,
+        action: "task.lease_recovered",
+        entityType: "task",
+        entityId: task.id,
+        details: { attempt: task.attempts, requeued: task.attempts < task.max_attempts, reason },
+      });
+    }
+    return rows.length;
+  });
+}
+
+/**
+ * Requeue tasks whose lease expired (worker crashed, Mac slept or rebooted).
+ * The lost attempt counts, so a task that crashes its worker eventually fails.
+ */
+export function recoverExpiredLeases(db: Db): Promise<number> {
+  return recoverLeases(db, "lease_expires_at < now()", [], "Lease expired: the worker stopped responding mid-task (crash, sleep or restart).", "system");
+}
+
+/**
+ * A restarted worker hands back whatever its previous process still held,
+ * so recovery after a crash or reboot is immediate instead of waiting for the
+ * lease to expire. Same accounting as an expired lease.
+ */
+export function recoverWorkerLeases(db: Db, workerId: string): Promise<number> {
+  return recoverLeases(db, "lease_worker_id = $1", [workerId], "Worker restarted while holding this task.", workerId);
+}
+
+/** Lift usage/auth pauses whose reset time has passed. */
+export async function clearExpiredUsageBlocks(db: Queryable): Promise<number> {
+  const { rowCount } = await db.query(
+    `UPDATE usage_blocks SET cleared_at = now() WHERE cleared_at IS NULL AND blocked_until <= now()`,
+  );
+  if (rowCount) {
+    await db.query(
+      `UPDATE human_actions SET status = 'resolved', resolved_at = now(), resolution_note = 'Pause expired; work resumed automatically.'
+        WHERE status = 'open' AND kind = 'usage_limit'
+          AND NOT EXISTS (SELECT 1 FROM usage_blocks b WHERE b.cleared_at IS NULL AND b.blocked_until > now() AND b.scope <> 'auth')`,
+    );
+  }
+  return rowCount ?? 0;
+}

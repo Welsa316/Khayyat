@@ -1,1 +1,20 @@
+# dependencies & builds
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# secrets and local config — never commit
+.env
+.env.*
+!.env.example
+
+# local personal data exports (candidate PII lives outside the repo)
+data/
+
+# logs / OS
+*.log
+.DS_Store
+
+# tooling
 .claude/

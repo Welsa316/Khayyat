@@ -1,0 +1,37 @@
+{
+  "name": "recruitment-agency",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal multi-agent recruitment platform: Railway API + dashboard, local Mac worker running Claude Code agents.",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "agents",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @ra/dashboard && npm run build -w @ra/api && npm run build -w @ra/local-worker",
+    "start": "node apps/api/dist/server.js",
+    "typecheck": "tsc -p tsconfig.json && npm run typecheck -w @ra/dashboard",
+    "test": "vitest run",
+    "migrate": "tsx scripts/migrate.ts",
+    "dev:api": "npm run dev -w @ra/api",
+    "dev:dashboard": "npm run dev -w @ra/dashboard",
+    "dev:worker": "npm run dev -w @ra/local-worker",
+    "candidate:import": "tsx scripts/import-candidate.ts",
+    "worker:register": "tsx scripts/register-worker.ts",
+    "worker:install": "bash scripts/install-worker-launchd.sh",
+    "worker:uninstall": "bash scripts/uninstall-worker-launchd.sh",
+    "worker:token": "bash scripts/store-claude-token.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.0"
+  }
+}
