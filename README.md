@@ -24,7 +24,7 @@ contacts anyone — Phase 1 finds, screens and reports.
 
 ```sh
 npm install
-npm test            # 64 tests: local Postgres + a fake claude binary
+npm test            # 65 tests: local Postgres + a fake claude binary
 npm run typecheck
 npm run build
 ```

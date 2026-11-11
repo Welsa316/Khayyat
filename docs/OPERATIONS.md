@@ -113,6 +113,6 @@ createdb recruitment_agency_dev && createdb recruitment_agency_test
 cp .env.example .env            # fill SESSION_SECRET / ADMIN_PASSWORD_HASH, PORT=3100
 npm run dev:api                 # API + orchestrator on :3100
 npm run dev:dashboard           # Vite on :5180, proxies /api
-npm test                        # 64 tests (local Postgres + fake claude binary)
+npm test                        # 65 tests (local Postgres + fake claude binary)
 npm run typecheck
 ```
