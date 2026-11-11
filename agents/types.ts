@@ -20,6 +20,8 @@ export interface AgentDefinition<I = unknown, O = unknown> {
   taskKind: TaskKind | null;
   model: string;
   fallbackModel: string | null;
+  /** Model used to re-run a low-confidence decision (bounded: once per job). */
+  escalationModel?: string | null;
   effort: Effort | null;
   /** Built-in Claude Code tools the agent may use. [] = pure reasoning. */
   tools: string[];

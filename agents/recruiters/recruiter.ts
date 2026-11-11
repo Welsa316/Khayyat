@@ -13,6 +13,8 @@ interface RecruiterSpec {
   categoryKey: string;
   displayName: string;
   focus: string;
+  /** Low-confidence decisions are re-triaged with this model. */
+  escalationModel?: string;
 }
 
 const SYSTEM_PROMPT = (spec: RecruiterSpec) => `You are the ${spec.displayName} on Walid Elsayed's personal recruitment team.
@@ -34,6 +36,14 @@ EXTRACTION RULES
   high = a large share of time on user-facing support or alert queues;
   very_high = primary function is serving users: continuous ticket/phone queues, call center, live chat, front desk, productivity measured in tickets/calls.
 - classYearGate: the gate text if the role is limited to a graduation class/season (e.g. "Summer 2027 interns", "2027 graduates"); else null. Walid graduated May 2026.
+- yearsExperienceRequired: the minimum years the posting REQUIRES (not prefers), as a number; null if none is stated.
+- educationRequired: the degree requirement in the posting's words ("Bachelor's in CS or equivalent experience"); null if none.
+- certificationsRequired: certifications or licenses the posting requires (not "nice to have"); [] if none.
+- technologies: the specific languages, frameworks, platforms and tools the posting names.
+- confidence: "high" when the decision is clear from the posting; "medium" when reasonable people might differ; "low" when it is a close call (ambiguous seniority, unclear duties, mixed signals).
+
+EXPERIENCE HONESTY
+- A bachelor's degree, freelance client projects or a strong portfolio do not satisfy a stated minimum of years of professional employment. Record the requirement exactly; the auditor weighs it.
 
 DECISION
 - "advance" when the role is plausibly in scope for this category and worth the eligibility auditor's time.
@@ -52,6 +62,7 @@ function makeRecruiter(spec: RecruiterSpec): AgentDefinition<RecruiterTriageInpu
     taskKind: "recruiter_triage",
     model: "sonnet",
     fallbackModel: null,
+    escalationModel: spec.escalationModel ?? null,
     effort: "medium",
     tools: [],
     permissions: {
@@ -83,7 +94,8 @@ export const softwareEngineeringRecruiter = makeRecruiter({
   categoryKey: "software_engineering",
   displayName: "Software Engineering Recruiter",
   focus:
-    "full-stack, frontend, backend, web and application development, QA/test automation. Early-career and associate roles are the realistic target; note when a role is really senior despite its title.",
+    "junior software engineer, frontend, full-stack, web developer, entry-level application developer, junior automation engineer and software support roles. Prioritize roles compatible with Walid's actual experience (Vue/React, TypeScript, Node/Express, PostgreSQL, paid client work since 2025). Note when a role is really senior despite its title.",
+  escalationModel: "opus",
 });
 
 export const itSupportRecruiter = makeRecruiter({
@@ -91,7 +103,7 @@ export const itSupportRecruiter = makeRecruiter({
   categoryKey: "it_support",
   displayName: "IT & Systems Recruiter",
   focus:
-    "IT operations, systems administration, networking, cloud/DevOps, endpoint and application support, technical support engineering. Interaction load matters most here — read the duties carefully.",
+    "help desk technician, IT support specialist, desktop support, technical support, application support, IT operations, junior systems administration and MSP roles. Transferable experience that counts: web application deployment, technical troubleshooting, business software administration, database management, cloud hosting, integrations, client support and internal tools. Never treat these as enterprise IT experience, certifications or employment Walid does not have. Interaction load matters most here; read the duties carefully.",
 });
 
 export const businessAnalysisRecruiter = makeRecruiter({
@@ -99,7 +111,7 @@ export const businessAnalysisRecruiter = makeRecruiter({
   categoryKey: "business_operations",
   displayName: "Business Analysis Recruiter",
   focus:
-    "business, systems and data analysis, implementation, reporting/BI, technical operations and associate product roles. Sales, account management and quota-carrying roles are out of scope.",
+    "junior business analyst, operations analyst, implementation specialist, technical coordinator, business systems analyst, software implementation support, technical operations associate and process improvement roles. Freelance client work and internal business systems Walid built are useful transferable experience. Sales, account management and quota-carrying roles are out of scope.",
 });
 
 export const localEmploymentRecruiter = makeRecruiter({
@@ -107,5 +119,5 @@ export const localEmploymentRecruiter = makeRecruiter({
   categoryKey: "local_employment",
   displayName: "Local Employment Recruiter",
   focus:
-    "technical roles physically in the Kenner / Metairie / New Orleans / Jefferson Parish metro, including stable bridge roles. Stability and employer health insurance outrank prestige; permanent part-time with medical is as good as full-time. Never advance non-technical service work (front desk, retail, call center, warehouse, tutoring, clinical).",
+    "financially viable roles physically in Kenner, Metairie, Elmwood, Harahan, New Orleans and nearby commutable communities, including outside software: administrative technology support, operations coordination, technical customer support, entry-level business operations, logistics coordination and other stable-income roles where Walid has a realistic chance. Stability and employer health insurance outrank prestige; permanent part-time with medical is as good as full-time. Reject roles that require licenses, certifications, physical qualifications or specialized experience Walid does not have, and non-technical service work (front desk, retail, call center, warehouse, tutoring, clinical).",
 });
