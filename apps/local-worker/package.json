@@ -1,0 +1,6 @@
+{ "name": "@ra/local-worker", "version": "0.1.0", "private": true, "type": "module",
+  "scripts": {
+    "dev": "tsx --env-file-if-exists=../../.env src/main.ts",
+    "build": "node build.mjs"
+  },
+  "dependencies": { "@ra/agent-runtime": "*", "@ra/agents": "*", "@ra/job-scoring": "*", "@ra/shared": "*", "zod": "^4.6.7" } }

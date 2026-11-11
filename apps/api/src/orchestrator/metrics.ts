@@ -1,0 +1,104 @@
+import type { Queryable } from "@ra/database";
+import { formatSalary, type DailyReportInput } from "@ra/shared";
+
+// Every number the Chief of Staff reports is computed here, from the database.
+
+export async function computeRunMetrics(db: Queryable, runId: string, timezone: string): Promise<DailyReportInput> {
+  const run = (
+    await db.query<{ created_at: Date; report_date: string }>(
+      `SELECT created_at, to_char(created_at AT TIME ZONE $2, 'YYYY-MM-DD') AS report_date FROM workflow_runs WHERE id = $1`,
+      [runId, timezone],
+    )
+  ).rows[0];
+  if (!run) throw new Error(`workflow run ${runId} not found`);
+
+  const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(sql, params)).rows[0]?.n ?? 0;
+  const inRunTask = `SELECT id FROM tasks WHERE workflow_run_id = $1`;
+
+  const discovery = await db.query<{ output: { newJobs?: number; prescreenRejected?: number; postingsFetched?: number; sourcesOk?: number; sourcesFailed?: number } | null }>(
+    `SELECT output FROM tasks WHERE workflow_run_id = $1 AND kind = 'discovery_fetch' AND status = 'succeeded'`,
+    [runId],
+  );
+  const sum = (key: "newJobs" | "prescreenRejected" | "postingsFetched" | "sourcesOk" | "sourcesFailed") =>
+    discovery.rows.reduce((acc, r) => acc + (r.output?.[key] ?? 0), 0);
+
+  const metrics: Record<string, number> = {
+    postings_fetched: sum("postingsFetched"),
+    sources_ok: sum("sourcesOk"),
+    sources_failed: sum("sourcesFailed"),
+    new_jobs_in_scope: sum("newJobs"),
+    new_jobs_filtered_out: sum("prescreenRejected"),
+    triaged: await count(`SELECT count(*)::int AS n FROM job_triage_decisions WHERE task_id IN (${inRunTask})`, [runId]),
+    triage_advanced: await count(`SELECT count(*)::int AS n FROM job_triage_decisions WHERE decision = 'advance' AND task_id IN (${inRunTask})`, [runId]),
+    evaluated: await count(`SELECT count(*)::int AS n FROM job_evaluations WHERE task_id IN (${inRunTask})`, [runId]),
+    newly_shortlisted: await count(
+      `SELECT count(*)::int AS n FROM job_evaluations e JOIN jobs j ON j.id = e.job_id
+        WHERE e.task_id IN (${inRunTask}) AND e.is_current AND j.pipeline_status = 'shortlisted'`,
+      [runId],
+    ),
+    shortlist_total_active: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'shortlisted' AND is_active`),
+    backlog_awaiting_triage: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'awaiting_triage' AND is_active`),
+    backlog_awaiting_evaluation: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'awaiting_evaluation' AND is_active`),
+    applications_ready_for_review: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_review'`),
+    applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL`),
+    open_human_actions: await count(`SELECT count(*)::int AS n FROM human_actions WHERE status = 'open'`),
+    failed_tasks: await count(`SELECT count(*)::int AS n FROM tasks WHERE workflow_run_id = $1 AND status = 'failed'`, [runId]),
+    agent_runs: await count(
+      `SELECT count(*)::int AS n FROM task_executions WHERE executor = 'agent' AND task_id IN (${inRunTask}) AND status <> 'running'`,
+      [runId],
+    ),
+  };
+
+  const shortlist = await db.query<{
+    title: string; employer: string; tier: string | null; verdict: string; fit_score: number; location_text: string | null;
+    salary_min: number | null; salary_max: number | null; salary_period: string | null; salary_text: string | null;
+    health_benefits: string; interaction_load: string; summary: string; source_url: string;
+  }>(
+    `SELECT j.title, e.name AS employer, ev.tier, ev.verdict, ev.fit_score, j.location_text, j.salary_min, j.salary_max,
+            j.salary_period, j.salary_text, ev.health_benefits, ev.interaction_load, ev.summary,
+            (SELECT p.source_url FROM job_postings p WHERE p.job_id = j.id ORDER BY p.last_seen_at DESC LIMIT 1) AS source_url
+       FROM jobs j JOIN employers e ON e.id = j.employer_id
+       JOIN job_evaluations ev ON ev.job_id = j.id AND ev.is_current
+      WHERE j.pipeline_status = 'shortlisted' AND j.is_active
+      ORDER BY ev.tier, ev.fit_score DESC
+      LIMIT 8`,
+  );
+  const failures = await db.query<{ kind: string; last_error: string | null }>(
+    `SELECT kind, last_error FROM tasks WHERE workflow_run_id = $1 AND status = 'failed'`,
+    [runId],
+  );
+  const actions = await db.query<{ title: string; priority: string }>(
+    `SELECT title, priority FROM human_actions WHERE status = 'open'
+      ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, created_at LIMIT 10`,
+  );
+  const sources = await db.query<{ display_name: string; last_status: string | null; last_error: string | null; consecutive_failures: number }>(
+    `SELECT display_name, last_status, last_error, consecutive_failures FROM discovery_sources
+      WHERE enabled AND (last_status IS DISTINCT FROM 'ok') ORDER BY consecutive_failures DESC LIMIT 10`,
+  );
+
+  return {
+    reportDate: run.report_date,
+    timezone,
+    metrics,
+    shortlist: shortlist.rows.map((s) => ({
+      title: s.title,
+      employer: s.employer,
+      tier: s.tier,
+      verdict: s.verdict,
+      fitScore: s.fit_score,
+      location: s.location_text,
+      salary: s.salary_text ?? formatSalary({ min: s.salary_min, max: s.salary_max, period: s.salary_period }),
+      healthBenefits: s.health_benefits,
+      interactionLoad: s.interaction_load,
+      summary: s.summary,
+      url: s.source_url,
+    })),
+    failures: failures.rows.map((f) => ({ task: f.kind, error: (f.last_error ?? "").slice(0, 300) })),
+    openHumanActions: actions.rows,
+    sourceHealth: sources.rows.map((s) => ({
+      source: s.display_name,
+      status: s.last_status ?? "never fetched",
+      detail: s.last_error ?? (s.consecutive_failures ? `${s.consecutive_failures} consecutive failures` : ""),
+    })),
+  };
+}
