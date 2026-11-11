@@ -1,10 +1,9 @@
 import { AGENTS } from "@ra/agents";
-import { audit, getSettings, SETTING_BOUNDS, type Db, type SystemSettings } from "@ra/database";
+import { audit, FLAG_DEFAULTS, getFlags, getSettings, isValidFlag, resolveHumanAction, SCORE_WEIGHT_KEYS, SETTING_BOUNDS, withTransaction, type Db, type SystemFlags, type SystemSettings } from "@ra/database";
 import type {
   AgentDto,
   DailyReportDto,
   ExecutionDto,
-  HumanActionDto,
   MetricsDto,
   OverviewDto,
   ScheduleDto,
@@ -19,7 +18,8 @@ import { z } from "zod";
 import type { Orchestrator } from "../orchestrator/loop.js";
 import { nextRunAt, validateCron } from "../orchestrator/scheduler.js";
 import { startWorkflowRun } from "../orchestrator/workflow.js";
-import { iso, JOB_LIST_SQL, toJobListItem, toWorker, toWorkflowRun, WORKFLOW_RUN_SQL } from "./mappers.js";
+import { WORKFLOW_KINDS, type WorkflowKind } from "@ra/shared";
+import { ACTION_SQL, iso, JOB_LIST_SQL, toAction, toEvaluation, toJobListItem, toWorker, toWorkflowRun, WORKFLOW_RUN_SQL } from "./mappers.js";
 
 const MODEL = z.string().regex(/^[a-z0-9.[\]-]+$/i, "Use a Claude Code model alias (fable, opus, sonnet, haiku) or full model id").max(60);
 
@@ -37,22 +37,6 @@ function toReport(r: any): DailyReportDto {
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function toAction(r: any): HumanActionDto {
-  return {
-    id: r.id,
-    kind: r.kind,
-    title: r.title,
-    detail: r.detail,
-    priority: r.priority,
-    status: r.status,
-    jobId: r.job_id,
-    taskId: r.task_id,
-    createdAt: iso(r.created_at)!,
-    resolvedAt: iso(r.resolved_at),
-    resolutionNote: r.resolution_note,
-  };
-}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toExecution(r: any): ExecutionDto {
@@ -105,25 +89,22 @@ async function loadShortlist(db: Db, limit: number): Promise<ShortlistItemDto[]>
   const { rows } = await db.query(
     `SELECT x.*, ev2.model_verdict, ev2.interaction_load, ev2.health_benefits, ev2.stability, ev2.location_eligibility,
             ev2.compensation_assessment, ev2.guard_adjustments, ev2.summary, ev2.rubric_version, ev2.recommended_master_resume,
-            ev2.created_at AS evaluated_at,
+            ev2.created_at AS evaluated_at, ev2.score_breakdown, ev2.requirement_assessments, ev2.employer_legitimacy, ev2.credibility,
             (SELECT count(*)::int FROM evaluation_findings f WHERE f.evaluation_id = ev2.id AND f.kind = 'missing_information') AS missing_count,
             (SELECT count(*)::int FROM evaluation_findings f WHERE f.evaluation_id = ev2.id AND f.kind IN ('gap', 'hard_disqualifier')) AS gap_count,
             (SELECT count(*)::int FROM evaluation_findings f WHERE f.evaluation_id = ev2.id AND f.kind = 'confirmed_qualification') AS confirmed_count,
             (SELECT a.status FROM applications a WHERE a.job_id = x.id LIMIT 1) AS application_status
-       FROM (${JOB_LIST_SQL} WHERE j.pipeline_status = 'shortlisted' AND j.is_active) x
+       FROM (${JOB_LIST_SQL} WHERE j.pipeline_status = 'shortlisted' AND j.is_active AND NOT j.is_test) x
        JOIN job_evaluations ev2 ON ev2.job_id = x.id AND ev2.is_current
-      ORDER BY x.tier, x.fit_score DESC LIMIT $1`,
+      ORDER BY x.qualification_score DESC NULLS LAST, x.tier, x.fit_score DESC LIMIT $1`,
     [limit],
   );
   return rows.map((r) => ({
     ...toJobListItem(r),
-    evaluation: {
-      verdict: r.verdict, modelVerdict: r.model_verdict, tier: r.tier, fitScore: r.fit_score, interactionLoad: r.interaction_load,
-      healthBenefits: r.health_benefits, stability: r.stability, locationEligibility: r.location_eligibility,
-      compensationAssessment: r.compensation_assessment, guardAdjustments: r.guard_adjustments, summary: r.summary,
-      rubricVersion: r.rubric_version, recommendedMasterResume: r.recommended_master_resume, createdAt: iso(r.evaluated_at)!,
-      missingInfoCount: r.missing_count, gapCount: r.gap_count, confirmedCount: r.confirmed_count,
-    },
+    evaluation: (() => {
+      const { findings: _none, ...ev } = toEvaluation({ ...r, created_at: r.evaluated_at }, []);
+      return { ...ev, missingInfoCount: r.missing_count, gapCount: r.gap_count, confirmedCount: r.confirmed_count };
+    })(),
     applicationStatus: r.application_status,
   }));
 }
@@ -133,6 +114,42 @@ async function usageBlocks(db: Db) {
     `SELECT scope, blocked_until, message FROM usage_blocks WHERE cleared_at IS NULL AND blocked_until > now() ORDER BY blocked_until`,
   );
   return rows.map((b) => ({ scope: b.scope, blockedUntil: iso(b.blocked_until)!, message: b.message }));
+}
+
+
+async function pipelineOverview(db: Db, timezone: string): Promise<OverviewDto["pipeline"]> {
+  const n = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(sql, params)).rows[0]?.n ?? 0;
+  const today = `(date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1)`;
+  const activity = await db.query<{ created_at: Date; actor: string; event_type: string; to_status: string | null; application_id: string; title: string; employer: string }>(
+    `SELECT ev.created_at, ev.actor, ev.event_type, ev.to_status, ev.application_id, j.title, e.name AS employer
+       FROM application_events ev JOIN applications a ON a.id = ev.application_id JOIN jobs j ON j.id = a.job_id JOIN employers e ON e.id = j.employer_id
+      WHERE ev.created_at > now() - interval '24 hours' AND NOT a.is_test
+      ORDER BY ev.created_at DESC LIMIT 25`,
+  );
+  return {
+    discoveredToday: await n(`SELECT count(*)::int AS n FROM jobs WHERE first_seen_at >= ${today} AND pipeline_status <> 'prescreen_rejected' AND NOT is_test`, [timezone]),
+    qualifiedToday: await n(
+      `SELECT count(*)::int AS n FROM job_evaluations ev JOIN jobs j ON j.id = ev.job_id
+        WHERE ev.created_at >= ${today} AND ev.is_current AND ev.routing IN ('priority', 'secondary') AND NOT j.is_test`,
+      [timezone],
+    ),
+    documentsGenerated24h: await n(`SELECT count(*)::int AS n FROM document_versions d JOIN applications a ON a.id = d.application_id WHERE d.created_at > now() - interval '24 hours' AND NOT a.is_test`),
+    packagesPassedQa24h: await n(`SELECT count(*)::int AS n FROM document_qa_reviews r JOIN applications a ON a.id = r.application_id WHERE r.verdict = 'passed' AND r.created_at > now() - interval '24 hours' AND NOT a.is_test`),
+    applicationsInPreparation: await n(
+      `SELECT count(*)::int AS n FROM applications WHERE NOT is_test AND status IN ('qualified','researching','generating_documents','qa_pending','documents_ready','queued_for_application','preparing_application')`,
+    ),
+    applicationsReady: await n(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission' AND NOT is_test`),
+    applicationsBlocked: await n(`SELECT count(*)::int AS n FROM applications WHERE status IN ('needs_human_action', 'failed') AND NOT is_test`),
+    submittedVerified: await n(`SELECT count(*)::int AS n FROM applications WHERE status IN ('submitted','employer_responded','interview_requested','rejected_by_employer','offer_received') AND NOT is_test`),
+    submittedUnverified: await n(`SELECT count(*)::int AS n FROM applications WHERE status = 'submission_unverified' AND NOT is_test`),
+    agentFailures24h: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed', 'timed_out', 'invalid_output') AND started_at > now() - interval '24 hours'`),
+    activity: activity.rows.map((r) => ({
+      at: iso(r.created_at)!,
+      actor: r.actor,
+      label: `${r.title} at ${r.employer}: ${r.to_status ? r.to_status.replace(/_/g, " ") : r.event_type.replace(/_/g, " ")}`,
+      applicationId: r.application_id,
+    })),
+  };
 }
 
 export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: string, version: string): Router {
@@ -167,10 +184,10 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
         shortlisted: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'shortlisted' AND is_active`),
         shortlistedTop: await count(
           `SELECT count(*)::int AS n FROM jobs j JOIN job_evaluations ev ON ev.job_id = j.id AND ev.is_current
-            WHERE j.pipeline_status = 'shortlisted' AND j.is_active AND ev.tier IN ('S', 'A')`,
+            WHERE j.pipeline_status = 'shortlisted' AND j.is_active AND ev.routing = 'priority'`,
         ),
-        applicationsReady: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_review'`),
-        applicationsSubmitted: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL`),
+        applicationsReady: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission' AND NOT is_test`),
+        applicationsSubmitted: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL AND NOT is_test`),
         openHumanActions: await count(`SELECT count(*)::int AS n FROM human_actions WHERE status = 'open'`),
         highPriorityActions: await count(`SELECT count(*)::int AS n FROM human_actions WHERE status = 'open' AND priority = 'high'`),
       },
@@ -188,6 +205,7 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
       topShortlist: await loadShortlist(db, 5),
       usageBlocks: await usageBlocks(db),
       recentFailures: failures.rows.map((f) => ({ taskId: f.id, kind: f.kind, error: f.last_error, at: iso(f.at)! })),
+      pipeline: await pipelineOverview(db, timezone),
     };
     res.json(overview);
   });
@@ -199,8 +217,9 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
     res.json({ items: rows.map(toWorkflowRun) });
   });
 
-  router.post("/workflow-runs", async (_req, res) => {
-    const result = await startWorkflowRun(db, { trigger: "manual", idempotencyKey: `manual:${crypto.randomUUID()}` });
+  router.post("/workflow-runs", async (req, res) => {
+    const kind = z.enum(WORKFLOW_KINDS).default("daily_discovery").parse(req.body?.kind) as WorkflowKind;
+    const result = await startWorkflowRun(db, { trigger: "manual", idempotencyKey: `manual:${crypto.randomUUID()}`, kind });
     if (!result.started) {
       res.status(409).json({ error: `Not started: ${result.reason}.`, workflowRunId: result.workflowRunId });
       return;
@@ -293,8 +312,8 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
   router.get("/human-actions", async (req, res) => {
     const status = z.enum(["open", "resolved", "dismissed", "all"]).default("open").parse(req.query.status);
     const { rows } = await db.query(
-      `SELECT * FROM human_actions ${status === "all" ? "" : "WHERE status = $1"}
-        ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, created_at DESC LIMIT 200`,
+      `${ACTION_SQL} ${status === "all" ? "" : "WHERE h.status = $1"}
+        ORDER BY CASE h.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, h.created_at DESC LIMIT 200`,
       status === "all" ? [] : [status],
     );
     res.json({ items: rows.map(toAction) });
@@ -304,16 +323,16 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
     const id = z.string().uuid().parse(req.params.id);
     const verb = z.enum(["resolve", "dismiss"]).parse(req.params.verb);
     const { note } = z.object({ note: z.string().max(1000).optional() }).parse(req.body);
-    const { rowCount } = await db.query(
-      `UPDATE human_actions SET status = $2, resolved_at = now(), resolution_note = $3 WHERE id = $1 AND status = 'open'`,
-      [id, verb === "resolve" ? "resolved" : "dismissed", note ?? null],
-    );
-    if (!rowCount) {
+    const open = (await db.query<{ status: string }>(`SELECT status FROM human_actions WHERE id = $1`, [id])).rows[0];
+    if (!open || open.status !== "open") {
       res.status(409).json({ error: "This action is no longer open." });
       return;
     }
-    await audit(db, { actorType: "user", action: `human_action.${verb}`, entityType: "human_action", entityId: id });
-    res.json({ ok: true });
+    // Resolving an application's action resumes that application at the step it names.
+    const result = await withTransaction(db, (client) => resolveHumanAction(client, id, { verb, note: note ?? null, actor: "walid" }));
+    await audit(db, { actorType: "user", action: `human_action.${verb}`, entityType: "human_action", entityId: id, details: { ...result } });
+    if (result.resumedApplicationId) orchestrator.nudge(null);
+    res.json({ ok: true, ...result });
   });
 
   // ------------------------------------------------------- agents
@@ -324,7 +343,14 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
                   AND x.started_at >= (date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1)
                   AND x.status NOT IN ('released', 'usage_limited', 'auth_error')) AS runs_today,
               (SELECT x.started_at FROM task_executions x WHERE x.agent_key = a.agent_key ORDER BY x.started_at DESC LIMIT 1) AS last_run_at,
-              (SELECT x.status FROM task_executions x WHERE x.agent_key = a.agent_key ORDER BY x.started_at DESC LIMIT 1) AS last_run_status
+              (SELECT x.status FROM task_executions x WHERE x.agent_key = a.agent_key ORDER BY x.started_at DESC LIMIT 1) AS last_run_status,
+              (SELECT jsonb_build_object('taskId', t.id, 'kind', t.kind, 'model', x.model_requested, 'startedAt', x.started_at, 'applicationId', t.application_id)
+                 FROM tasks t LEFT JOIN task_executions x ON x.id = t.lease_execution_id
+                WHERE t.agent_key = a.agent_key AND t.status = 'leased' ORDER BY x.started_at DESC NULLS LAST LIMIT 1) AS current_task,
+              (SELECT jsonb_build_object('message', left(x.error_message, 500), 'at', x.finished_at) FROM task_executions x
+                WHERE x.agent_key = a.agent_key AND x.status IN ('failed', 'timed_out', 'invalid_output', 'auth_error') ORDER BY x.started_at DESC LIMIT 1) AS last_error,
+              (SELECT avg(x.duration_ms)::int FROM task_executions x WHERE x.agent_key = a.agent_key AND x.status = 'succeeded' AND x.started_at > now() - interval '7 days') AS avg_duration,
+              (SELECT count(*)::int FROM task_executions x WHERE x.agent_key = a.agent_key AND x.status IN ('failed', 'timed_out', 'invalid_output') AND x.started_at > now() - interval '7 days') AS failures_7d
          FROM agent_configs a ORDER BY a.phase, a.group_key, a.display_name`,
       [timezone],
     );
@@ -336,6 +362,11 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
         maxConcurrency: a.max_concurrency, timeoutSeconds: a.timeout_seconds, maxTurns: a.max_turns, dailyRunLimit: a.daily_run_limit,
         tools: a.tools, permissions: def?.permissions ?? { allowed: [], forbidden: [] }, evaluationCriteria: def?.evaluationCriteria ?? [],
         runsToday: a.runs_today, lastRunAt: iso(a.last_run_at), lastRunStatus: a.last_run_status, updatedAt: iso(a.updated_at)!,
+        escalationModel: def?.escalationModel ?? null,
+        currentTask: a.current_task ? { ...a.current_task, startedAt: iso(a.current_task.startedAt) } : null,
+        lastError: a.last_error?.message ? { message: a.last_error.message, at: iso(a.last_error.at) ?? "" } : null,
+        avgDurationMs7d: a.avg_duration ?? null,
+        failures7d: a.failures_7d ?? 0,
       };
     });
     res.json({ items });
@@ -421,15 +452,44 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
 
   router.get("/settings", async (_req, res) => {
     const { rows } = await db.query(`SELECT key, value, description FROM system_settings ORDER BY key`);
-    const items: SettingDto[] = rows.map((r) => {
-      const [min, max] = SETTING_BOUNDS[r.key as keyof SystemSettings] ?? [0, 0];
-      return { key: r.key, value: r.value, description: r.description, min, max };
-    });
-    res.json({ items });
+    const items: SettingDto[] = rows
+      .filter((r) => r.key in SETTING_BOUNDS)
+      .map((r) => {
+        const [min, max] = SETTING_BOUNDS[r.key as keyof SystemSettings];
+        return { key: r.key, value: r.value, description: r.description, min, max };
+      });
+    res.json({ items, flags: await getFlags(db), flagDescriptions: Object.fromEntries(rows.filter((r) => r.key in FLAG_DEFAULTS).map((r) => [r.key, r.description])) });
   });
 
   router.patch("/settings", async (req, res) => {
-    const body = z.record(z.string(), z.number().int()).parse(req.body);
+    const raw = z.record(z.string(), z.union([z.number().int(), z.boolean(), z.string().max(20)])).parse(req.body);
+    const flags: Partial<SystemFlags> = {};
+    const body: Record<string, number> = {};
+    for (const [key, value] of Object.entries(raw)) {
+      if (key in FLAG_DEFAULTS) {
+        if (!isValidFlag(key as keyof SystemFlags, value)) {
+          res.status(400).json({ error: `Invalid value for ${key}.` });
+          return;
+        }
+        (flags as Record<string, unknown>)[key] = value;
+      } else if (typeof value === "number") body[key] = value;
+      else {
+        res.status(400).json({ error: `${key} must be a number.` });
+        return;
+      }
+    }
+    // Score weights are points out of 100 and thresholds must stay ordered.
+    const current = await getSettings(db);
+    const next = { ...current, ...body } as SystemSettings;
+    const weightSum = SCORE_WEIGHT_KEYS.reduce((sum, k) => sum + next[k], 0);
+    if (SCORE_WEIGHT_KEYS.some((k) => k in body) && weightSum !== 100) {
+      res.status(400).json({ error: `Score weights must add up to 100 (they add up to ${weightSum}).` });
+      return;
+    }
+    if (next.score_secondary_threshold >= next.score_priority_threshold) {
+      res.status(400).json({ error: "The secondary threshold must be below the priority threshold." });
+      return;
+    }
     for (const [key, value] of Object.entries(body)) {
       const bounds = SETTING_BOUNDS[key as keyof SystemSettings];
       if (!bounds) {
@@ -441,10 +501,10 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
         return;
       }
     }
-    for (const [key, value] of Object.entries(body)) {
+    for (const [key, value] of Object.entries({ ...body, ...flags })) {
       await db.query(`UPDATE system_settings SET value = $2::jsonb WHERE key = $1`, [key, JSON.stringify(value)]);
     }
-    await audit(db, { actorType: "user", action: "settings.updated", details: body });
+    await audit(db, { actorType: "user", action: "settings.updated", details: { ...body, ...flags } });
     res.json({ ok: true });
   });
 
@@ -459,6 +519,8 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
       id: s.id, adapter: s.adapter, boardToken: s.board_token, displayName: s.display_name, enabled: s.enabled, origin: s.origin,
       lastFetchedAt: iso(s.last_fetched_at), lastStatus: s.last_status, lastError: s.last_error, lastPostingCount: s.last_posting_count,
       lastRelevantCount: s.last_relevant_count, consecutiveFailures: s.consecutive_failures, activeJobs: s.active_jobs,
+      fetchCount: s.fetch_count, successCount: s.success_count, lastSuccessAt: iso(s.last_success_at),
+      reliability: s.fetch_count > 0 ? Math.round((s.success_count / s.fetch_count) * 100) / 100 : null,
     }));
     res.json({ items });
   });
@@ -466,8 +528,8 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
   router.post("/sources", async (req, res) => {
     const body = z
       .object({
-        adapter: z.enum(["greenhouse", "lever", "ashby"]),
-        boardToken: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/, "Board token is the identifier in the board URL"),
+        adapter: z.enum(["greenhouse", "lever", "ashby", "smartrecruiters", "workable", "jsonld"]),
+        boardToken: z.string().max(300).refine((t) => /^[A-Za-z0-9._-]{1,80}$/.test(t) || /^https:\/\/\S+$/.test(t), "Use the board identifier from the board URL (or a careers page URL for schema.org sources)"),
         displayName: z.string().min(1).max(80),
       })
       .parse(req.body);

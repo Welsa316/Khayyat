@@ -1,14 +1,24 @@
 import { audit, type Db } from "@ra/database";
-import type { ApplicationDto, JobDetailDto, ShortlistItemDto } from "@ra/shared/api-types";
+import type { JobDetailDto, ShortlistItemDto } from "@ra/shared/api-types";
 import { Router } from "express";
 import { z } from "zod";
-import { iso, JOB_LIST_SQL, toJobListItem } from "./mappers.js";
+import { APPLICATION_SQL, iso, JOB_LIST_SQL, toApplication, toEvaluation, toJobListItem } from "./mappers.js";
 
 const listQuery = z.object({
   view: z.enum(["inbox", "filtered", "shortlist", "all"]).default("inbox"),
   category: z.string().optional(),
   q: z.string().max(100).optional(),
   active: z.enum(["true", "false", "any"]).default("true"),
+  minScore: z.coerce.number().int().min(0).max(100).optional(),
+  /** Minimum annualized pay (hourly figures x 2,080); jobs without pay are kept unless payListed=true. */
+  minPay: z.coerce.number().int().min(0).max(1_000_000).optional(),
+  payListed: z.enum(["true", "false"]).optional(),
+  location: z.string().max(80).optional(),
+  remote: z.enum(["remote", "hybrid", "onsite"]).optional(),
+  source: z.string().max(40).optional(),
+  freshDays: z.coerce.number().int().min(1).max(120).optional(),
+  application: z.enum(["none", "any", "active", "submitted", "blocked"]).optional(),
+  includeTests: z.enum(["true", "false"]).default("false"),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -20,37 +30,14 @@ const VIEW_STATUSES: Record<string, string[] | null> = {
   all: null,
 };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function toApplication(r: any): ApplicationDto {
-  return {
-    id: r.id,
-    jobId: r.job_id,
-    jobTitle: r.title,
-    employer: r.employer,
-    status: r.status,
-    submittedAt: iso(r.submitted_at),
-    submittedVia: r.submitted_via,
-    notes: r.notes,
-    createdAt: iso(r.created_at)!,
-    updatedAt: iso(r.updated_at)!,
-    tier: r.tier ?? null,
-  };
-}
+const escapeLike = (text: string) => text.replace(/[%_\\]/g, (c) => `\\${c}`);
 
-const APPLICATION_SQL = `
-  SELECT a.*, j.title, e.name AS employer, ev.tier
-    FROM applications a JOIN jobs j ON j.id = a.job_id JOIN employers e ON e.id = j.employer_id
-    LEFT JOIN job_evaluations ev ON ev.job_id = j.id AND ev.is_current`;
-
-const STATUS_FLOW: Record<string, string[]> = {
-  preparing: ["ready_for_review", "withdrawn"],
-  ready_for_review: ["preparing", "submitted", "withdrawn"],
-  submitted: ["interviewing", "rejected", "closed", "withdrawn"],
-  interviewing: ["offer", "rejected", "closed", "withdrawn"],
-  offer: ["closed"],
-  rejected: [],
-  withdrawn: [],
-  closed: [],
+const APPLICATION_FILTERS: Record<string, string> = {
+  none: `NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)`,
+  any: `EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)`,
+  active: `EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id AND a.status IN ('qualified','researching','generating_documents','qa_pending','documents_ready','queued_for_application','preparing_application','ready_for_submission'))`,
+  submitted: `EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id AND a.submitted_at IS NOT NULL)`,
+  blocked: `EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id AND a.status IN ('needs_human_action','failed'))`,
 };
 
 export function jobsRouter(db: Db): Router {
@@ -77,6 +64,36 @@ export function jobsRouter(db: Db): Router {
       params.push(`%${q.q.replace(/[%_]/g, "\\$&")}%`);
       where.push(`(j.title ILIKE $${params.length} OR e.name ILIKE $${params.length})`);
     }
+    if (q.minScore != null) {
+      params.push(q.minScore);
+      where.push(`EXISTS (SELECT 1 FROM job_evaluations x WHERE x.job_id = j.id AND x.is_current AND x.qualification_score >= $${params.length})`);
+    }
+    if (q.minPay != null) {
+      params.push(q.minPay);
+      const annual = `CASE j.salary_period WHEN 'hour' THEN COALESCE(j.salary_max, j.salary_min) * 2080 WHEN 'week' THEN COALESCE(j.salary_max, j.salary_min) * 52
+                        WHEN 'month' THEN COALESCE(j.salary_max, j.salary_min) * 12 ELSE COALESCE(j.salary_max, j.salary_min) END`;
+      where.push(q.payListed === "true" ? `(${annual}) >= $${params.length}` : `((${annual}) >= $${params.length} OR (j.salary_min IS NULL AND j.salary_max IS NULL))`);
+    } else if (q.payListed === "true") {
+      where.push(`(j.salary_min IS NOT NULL OR j.salary_max IS NOT NULL)`);
+    }
+    if (q.location) {
+      params.push(`%${escapeLike(q.location)}%`);
+      where.push(`j.location_text ILIKE $${params.length}`);
+    }
+    if (q.remote) {
+      params.push(q.remote);
+      where.push(`j.workplace_type = $${params.length}`);
+    }
+    if (q.source) {
+      params.push(q.source);
+      where.push(`EXISTS (SELECT 1 FROM job_postings jp JOIN discovery_sources ds ON ds.id = jp.source_id WHERE jp.job_id = j.id AND ds.adapter = $${params.length})`);
+    }
+    if (q.freshDays) {
+      params.push(q.freshDays);
+      where.push(`COALESCE(j.posted_at, j.first_seen_at) > now() - make_interval(days => $${params.length})`);
+    }
+    if (q.application) where.push(APPLICATION_FILTERS[q.application]!);
+    if (q.includeTests !== "true") where.push(`NOT j.is_test`);
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const total = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM jobs j JOIN employers e ON e.id = j.employer_id ${whereSql}`,
@@ -86,7 +103,7 @@ export function jobsRouter(db: Db): Router {
     const { rows } = await db.query(
       `${JOB_LIST_SQL} ${whereSql}
         ORDER BY CASE j.pipeline_status WHEN 'shortlisted' THEN 0 WHEN 'awaiting_evaluation' THEN 1 WHEN 'awaiting_triage' THEN 2 ELSE 3 END,
-                 j.prescreen_score DESC, j.first_seen_at DESC
+                 ev.qualification_score DESC NULLS LAST, j.prescreen_score DESC, j.first_seen_at DESC
         LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params,
     );
@@ -97,36 +114,21 @@ export function jobsRouter(db: Db): Router {
     const { rows } = await db.query(
       `SELECT x.*, ev2.model_verdict, ev2.interaction_load, ev2.health_benefits, ev2.stability, ev2.location_eligibility,
               ev2.compensation_assessment, ev2.guard_adjustments, ev2.summary, ev2.rubric_version, ev2.recommended_master_resume,
-              ev2.created_at AS evaluated_at,
+              ev2.created_at AS evaluated_at, ev2.score_breakdown, ev2.requirement_assessments, ev2.employer_legitimacy, ev2.credibility,
               (SELECT count(*)::int FROM evaluation_findings f WHERE f.evaluation_id = ev2.id AND f.kind = 'missing_information') AS missing_count,
               (SELECT count(*)::int FROM evaluation_findings f WHERE f.evaluation_id = ev2.id AND f.kind IN ('gap', 'hard_disqualifier')) AS gap_count,
               (SELECT count(*)::int FROM evaluation_findings f WHERE f.evaluation_id = ev2.id AND f.kind = 'confirmed_qualification') AS confirmed_count,
               (SELECT a.status FROM applications a WHERE a.job_id = x.id LIMIT 1) AS application_status
-         FROM (${JOB_LIST_SQL} WHERE j.pipeline_status = 'shortlisted' AND j.is_active) x
+         FROM (${JOB_LIST_SQL} WHERE j.pipeline_status = 'shortlisted' AND j.is_active AND NOT j.is_test) x
          JOIN job_evaluations ev2 ON ev2.job_id = x.id AND ev2.is_current
-        ORDER BY x.tier, x.fit_score DESC`,
+        ORDER BY x.qualification_score DESC NULLS LAST, x.tier, x.fit_score DESC`,
     );
     const items: ShortlistItemDto[] = rows.map((r) => ({
       ...toJobListItem(r),
-      evaluation: {
-        verdict: r.verdict,
-        modelVerdict: r.model_verdict,
-        tier: r.tier,
-        fitScore: r.fit_score,
-        interactionLoad: r.interaction_load,
-        healthBenefits: r.health_benefits,
-        stability: r.stability,
-        locationEligibility: r.location_eligibility,
-        compensationAssessment: r.compensation_assessment,
-        guardAdjustments: r.guard_adjustments,
-        summary: r.summary,
-        rubricVersion: r.rubric_version,
-        recommendedMasterResume: r.recommended_master_resume,
-        createdAt: iso(r.evaluated_at)!,
-        missingInfoCount: r.missing_count,
-        gapCount: r.gap_count,
-        confirmedCount: r.confirmed_count,
-      },
+      evaluation: (() => {
+        const { findings: _none, ...ev } = toEvaluation({ ...r, created_at: r.evaluated_at }, []);
+        return { ...ev, missingInfoCount: r.missing_count, gapCount: r.gap_count, confirmedCount: r.confirmed_count };
+      })(),
       applicationStatus: r.application_status,
     }));
     res.json({ items });
@@ -179,25 +181,7 @@ export function jobsRouter(db: Db): Router {
       })),
       requirements,
       triage: t ? { decision: t.decision, reason: t.reason, interactionLoad: t.interaction_load, agent: t.display_name, createdAt: iso(t.created_at)! } : null,
-      evaluation: ev
-        ? {
-            verdict: ev.verdict,
-            modelVerdict: ev.model_verdict,
-            tier: ev.tier,
-            fitScore: ev.fit_score,
-            interactionLoad: ev.interaction_load,
-            healthBenefits: ev.health_benefits,
-            stability: ev.stability,
-            locationEligibility: ev.location_eligibility,
-            compensationAssessment: ev.compensation_assessment,
-            guardAdjustments: ev.guard_adjustments,
-            summary: ev.summary,
-            rubricVersion: ev.rubric_version,
-            recommendedMasterResume: ev.recommended_master_resume,
-            createdAt: iso(ev.created_at)!,
-            findings: findings.map((f) => ({ kind: f.kind, requirement: f.requirement, evidence: f.evidence })),
-          }
-        : null,
+      evaluation: ev ? toEvaluation(ev, findings.map((f) => ({ kind: f.kind, requirement: f.requirement, evidence: f.evidence }))) : null,
       application: application.rows[0] ? toApplication(application.rows[0]) : null,
     };
     res.json(detail);
@@ -219,7 +203,7 @@ export function jobsRouter(db: Db): Router {
     const id = z.string().uuid().parse(req.params.id);
     await db.query(
       `UPDATE jobs j SET pipeline_status = CASE
-          WHEN ev.verdict IN ('qualified', 'stretch') AND ev.tier IN ('S', 'A', 'B') THEN 'shortlisted'
+          WHEN ev.verdict IN ('qualified', 'stretch') AND ev.routing IN ('priority', 'secondary') THEN 'shortlisted'
           WHEN ev.id IS NOT NULL THEN 'evaluated'
           ELSE 'awaiting_triage' END
          FROM jobs j2 LEFT JOIN job_evaluations ev ON ev.job_id = j2.id AND ev.is_current
@@ -227,72 +211,6 @@ export function jobsRouter(db: Db): Router {
       [id],
     );
     await audit(db, { actorType: "user", action: "job.restored", entityType: "job", entityId: id });
-    res.json({ ok: true });
-  });
-
-  // ---- Applications (Phase 1: human-recorded tracking only; nothing is submitted by the system)
-  router.get("/applications", async (_req, res) => {
-    const { rows } = await db.query(`${APPLICATION_SQL} ORDER BY a.updated_at DESC`);
-    res.json({ items: rows.map(toApplication) });
-  });
-
-  router.post("/applications", async (req, res) => {
-    const { jobId, notes } = z.object({ jobId: z.string().uuid(), notes: z.string().max(2000).optional() }).parse(req.body);
-    const candidate = (await db.query<{ id: string }>(`SELECT id FROM candidates WHERE is_primary`)).rows[0];
-    if (!candidate) {
-      res.status(409).json({ error: "Import the candidate profile first." });
-      return;
-    }
-    try {
-      const { rows } = await db.query<{ id: string }>(
-        `INSERT INTO applications (candidate_id, job_id, notes) VALUES ($1, $2, $3) RETURNING id`,
-        [candidate.id, jobId, notes ?? null],
-      );
-      await db.query(
-        `INSERT INTO application_events (application_id, event_type, to_status, actor) VALUES ($1, 'created', 'preparing', 'user')`,
-        [rows[0]!.id],
-      );
-      await audit(db, { actorType: "user", action: "application.created", entityType: "application", entityId: rows[0]!.id, details: { jobId } });
-      res.status(201).json({ id: rows[0]!.id });
-    } catch (err) {
-      if ((err as { code?: string }).code === "23505") {
-        res.status(409).json({ error: "An application for this role already exists (same job, or same employer and title)." });
-        return;
-      }
-      throw err;
-    }
-  });
-
-  router.patch("/applications/:id", async (req, res) => {
-    const id = z.string().uuid().parse(req.params.id);
-    const body = z
-      .object({
-        status: z.enum(["preparing", "ready_for_review", "submitted", "interviewing", "offer", "rejected", "withdrawn", "closed"]),
-        submittedVia: z.enum(["manual", "browser_assisted", "email"]).optional(),
-        notes: z.string().max(2000).optional(),
-      })
-      .parse(req.body);
-    const current = (await db.query<{ status: string }>(`SELECT status FROM applications WHERE id = $1`, [id])).rows[0];
-    if (!current) {
-      res.status(404).json({ error: "Application not found." });
-      return;
-    }
-    if (!STATUS_FLOW[current.status]?.includes(body.status)) {
-      res.status(409).json({ error: `Cannot move an application from ${current.status} to ${body.status}.` });
-      return;
-    }
-    await db.query(
-      `UPDATE applications SET status = $2, notes = COALESCE($3, notes),
-              submitted_at = CASE WHEN $2 = 'submitted' THEN now() ELSE submitted_at END,
-              submitted_via = CASE WHEN $2 = 'submitted' THEN COALESCE($4, 'manual') ELSE submitted_via END
-        WHERE id = $1`,
-      [id, body.status, body.notes ?? null, body.submittedVia ?? null],
-    );
-    await db.query(
-      `INSERT INTO application_events (application_id, event_type, from_status, to_status, actor) VALUES ($1, 'status_changed', $2, $3, 'user')`,
-      [id, current.status, body.status],
-    );
-    await audit(db, { actorType: "user", action: "application.status", entityType: "application", entityId: id, details: { from: current.status, to: body.status } });
     res.json({ ok: true });
   });
 

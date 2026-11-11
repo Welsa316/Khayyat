@@ -82,3 +82,23 @@ export function formatSalary(s: {
   const per = s.period === "hour" ? "/hr" : s.period === "year" ? "/yr" : s.period ? `/${s.period}` : "";
   return `${range}${per}`;
 }
+
+// Public job-board hosts, for turning a careers URL into a discovery source.
+export type AtsAdapter = "greenhouse" | "lever" | "ashby" | "smartrecruiters" | "workable";
+
+const URL_PATTERNS: [RegExp, AtsAdapter][] = [
+  [/(?:boards|job-boards)\.greenhouse\.io\/(?:embed\/job_board\?for=)?([a-z0-9_-]+)/i, "greenhouse"],
+  [/boards-api\.greenhouse\.io\/v1\/boards\/([a-z0-9_-]+)/i, "greenhouse"],
+  [/jobs\.lever\.co\/([a-z0-9_-]+)/i, "lever"],
+  [/jobs\.ashbyhq\.com\/([a-z0-9_.-]+)/i, "ashby"],
+  [/(?:jobs|careers)\.smartrecruiters\.com\/([a-z0-9_-]+)/i, "smartrecruiters"],
+  [/apply\.workable\.com\/([a-z0-9_-]+)/i, "workable"],
+];
+
+export function atsFromUrl(text: string): { adapter: AtsAdapter; boardToken: string } | null {
+  for (const [pattern, adapter] of URL_PATTERNS) {
+    const m = pattern.exec(text);
+    if (m?.[1] && !["embed", "api", "v1", "j"].includes(m[1].toLowerCase())) return { adapter, boardToken: m[1] };
+  }
+  return null;
+}

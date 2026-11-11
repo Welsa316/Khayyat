@@ -1,4 +1,6 @@
-import { normalizeEmployer, type AtsDetection } from "@ra/shared";
+import { atsFromUrl, normalizeEmployer, type AtsDetection } from "@ra/shared";
+
+export { atsFromUrl };
 import { extractJobPostings } from "../discovery/adapters-extra.js";
 
 // Verifies a scouted employer before it becomes a discovery source. A
@@ -7,23 +9,6 @@ import { extractJobPostings } from "../discovery/adapters-extra.js";
 // markup, or (for Greenhouse) a board whose published name matches.
 
 const USER_AGENT = "recruitment-agency-worker/0.2 (personal job search; verifying a public job board)";
-
-const URL_PATTERNS: [RegExp, NonNullable<AtsDetection["adapter"]>][] = [
-  [/(?:boards|job-boards)\.greenhouse\.io\/(?:embed\/job_board\?for=)?([a-z0-9_-]+)/i, "greenhouse"],
-  [/boards-api\.greenhouse\.io\/v1\/boards\/([a-z0-9_-]+)/i, "greenhouse"],
-  [/jobs\.lever\.co\/([a-z0-9_-]+)/i, "lever"],
-  [/jobs\.ashbyhq\.com\/([a-z0-9_.-]+)/i, "ashby"],
-  [/(?:jobs|careers)\.smartrecruiters\.com\/([a-z0-9_-]+)/i, "smartrecruiters"],
-  [/apply\.workable\.com\/([a-z0-9_-]+)/i, "workable"],
-];
-
-export function atsFromUrl(text: string): { adapter: NonNullable<AtsDetection["adapter"]>; boardToken: string } | null {
-  for (const [pattern, adapter] of URL_PATTERNS) {
-    const m = pattern.exec(text);
-    if (m?.[1] && !["embed", "api", "v1", "j"].includes(m[1].toLowerCase())) return { adapter, boardToken: m[1] };
-  }
-  return null;
-}
 
 async function json(url: string): Promise<{ status: number; body: any }> {
   const res = await fetch(url, { headers: { Accept: "application/json", "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(15_000) });

@@ -19,7 +19,9 @@ RULES
 
 OUTPUT
 - headline: one sentence, the single most important fact today.
-- summaryMarkdown: under 250 words. Sections: "Needs you", "Shortlist", "Pipeline", "Problems". Use the exact numbers given.
+- summaryMarkdown: under 300 words. Sections: "Needs you", "Ready to submit", "Production line", "Shortlist", "Problems". Use the exact numbers given.
+- "Ready to submit" is the most important section: applications whose QA-passed documents are waiting for Walid to submit them himself. Submitted means verified with evidence; say "submitted without evidence" when that metric is non-zero.
+- "Production line": applications opened, documents generated, packages that passed or failed QA, applications blocked, and agent failures in the last 24 hours, from the metrics.
 - priorities: up to 3 concrete next actions for Walid, highest value first.
 - risks: operational risks worth attention (empty if none).
 

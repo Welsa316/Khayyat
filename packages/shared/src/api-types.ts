@@ -49,6 +49,22 @@ export interface JobListItemDto {
   verdict: string | null;
   tier: string | null;
   fitScore: number | null;
+  qualificationScore: number | null;
+  routing: string | null;
+  applicationStatus: string | null;
+  experienceYearsRequired: number | null;
+  educationRequired: string | null;
+  certificationsRequired: string[];
+  technologies: string[];
+  isTest: boolean;
+}
+
+export interface ScoreComponentDto {
+  key: string;
+  label: string;
+  points: number;
+  max: number;
+  reasons: string[];
 }
 
 export interface EvaluationDto {
@@ -67,6 +83,12 @@ export interface EvaluationDto {
   recommendedMasterResume: string | null;
   createdAt: string;
   findings: { kind: string; requirement: string; evidence: string | null }[];
+  qualificationScore: number | null;
+  routing: string | null;
+  scoreBreakdown: { components: ScoreComponentDto[]; flags: string[] } | null;
+  requirementAssessments: { requirement: string; kind: "mandatory" | "preferred"; status: string; evidence: string }[];
+  employerLegitimacy: string | null;
+  credibility: string | null;
 }
 
 export interface ShortlistItemDto extends JobListItemDto {
@@ -97,6 +119,18 @@ export interface ApplicationDto {
   createdAt: string;
   updatedAt: string;
   tier: string | null;
+  routing: string | null;
+  qualificationScore: number | null;
+  lane: string | null;
+  blockedReason: string | null;
+  lastCompletedStep: string | null;
+  lastError: string | null;
+  statusChangedAt: string;
+  documentRevisions: number;
+  applicationUrl: string | null;
+  isTest: boolean;
+  /** What the pipeline does next, in plain words. */
+  nextStep: string;
 }
 
 export interface HumanActionDto {
@@ -111,6 +145,15 @@ export interface HumanActionDto {
   createdAt: string;
   resolvedAt: string | null;
   resolutionNote: string | null;
+  applicationId: string | null;
+  applicationUrl: string | null;
+  jobTitle: string | null;
+  employer: string | null;
+  lastCompletedStep: string | null;
+  requiredAction: string | null;
+  resumeInstructions: string | null;
+  resumeToStatus: string | null;
+  documents: { id: string; kind: string; version: number }[];
 }
 
 export interface ExecutionDto {
@@ -177,6 +220,11 @@ export interface AgentDto {
   lastRunAt: string | null;
   lastRunStatus: string | null;
   updatedAt: string;
+  escalationModel: string | null;
+  currentTask: { taskId: string; kind: string; model: string | null; startedAt: string | null; applicationId: string | null } | null;
+  lastError: { message: string; at: string } | null;
+  avgDurationMs7d: number | null;
+  failures7d: number;
 }
 
 export interface ScheduleDto {
@@ -212,6 +260,11 @@ export interface SourceDto {
   lastRelevantCount: number | null;
   consecutiveFailures: number;
   activeJobs: number;
+  fetchCount: number;
+  successCount: number;
+  lastSuccessAt: string | null;
+  /** Share of fetches that succeeded, 0 to 1; null before the first fetch. */
+  reliability: number | null;
 }
 
 export interface DailyReportDto {
@@ -254,6 +307,7 @@ export interface OverviewDto {
   topShortlist: ShortlistItemDto[];
   usageBlocks: UsageBlockDto[];
   recentFailures: { taskId: string; kind: string; error: string | null; at: string }[];
+  pipeline: PipelineOverviewDto;
 }
 
 export interface CandidateDto {
@@ -306,6 +360,11 @@ export interface CategoryDto {
   localOnly: boolean;
   titleIncludePatterns: string[];
   titleExcludePatterns: string[];
+  preferredAnnualTarget: number | null;
+  flexibleAnnualMinimum: number | null;
+  flexibleMinimumRequiresBenefits: boolean;
+  searchRegions: string[];
+  allowUsRemote: boolean;
 }
 
 export interface MetricsDto {
@@ -329,4 +388,234 @@ export interface SystemDto {
   schedules: ScheduleDto[];
   candidateImported: boolean;
   recentAudit: { at: string; actorType: string; action: string; entityType: string | null; entityId: string | null }[];
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: production line
+// ---------------------------------------------------------------------------
+
+export interface PipelineColumnDto {
+  key: string;
+  label: string;
+  applications: ApplicationDto[];
+}
+
+export interface PipelineDto {
+  columns: PipelineColumnDto[];
+}
+
+export interface DocumentDto {
+  id: string;
+  kind: string;
+  version: number;
+  qaStatus: string;
+  producingAgent: string | null;
+  modelUsed: string | null;
+  profileVersion: number | null;
+  pageCount: number | null;
+  createdAt: string;
+  hasPdf: boolean;
+  /** Same-origin URLs, session-authenticated. */
+  pdfUrl: string;
+  htmlUrl: string;
+  structured: unknown;
+}
+
+export interface QaFindingDto {
+  check: string;
+  severity: string;
+  document: string;
+  location: string | null;
+  issue: string;
+  fix: string | null;
+}
+
+export interface QaReviewDto {
+  id: string;
+  revision: number;
+  verdict: string;
+  reviewerModel: string | null;
+  deterministicFindings: QaFindingDto[];
+  modelFindings: QaFindingDto[];
+  createdAt: string;
+}
+
+export interface ResearchDto {
+  id: string;
+  summary: string;
+  industry: string | null;
+  sizeEstimate: string | null;
+  legitimacy: string;
+  legitimacySignals: string[];
+  stabilitySignals: string[];
+  benefitsNotes: string | null;
+  applicationProcessNotes: string | null;
+  talkingPoints: string[];
+  redFlags: string[];
+  sources: { url: string; title: string | null }[];
+  modelUsed: string | null;
+  researchedAt: string;
+}
+
+export interface FormFieldDto {
+  id: string;
+  label: string;
+  type: string;
+  required: boolean;
+  options: string[];
+  answerSource: string;
+  value: string | null;
+  factKeys: string[];
+  status: string;
+  note: string | null;
+}
+
+export interface FormPlanDto {
+  adapter: string;
+  applicationUrl: string;
+  inspected: boolean;
+  inspectionNote: string;
+  fields: FormFieldDto[];
+}
+
+export interface BrowserResultDto {
+  outcome: string;
+  finalUrl: string;
+  filled: { fieldId: string; label: string }[];
+  skipped: { fieldId: string; label: string; reason: string }[];
+  uploaded: { fieldId: string; file: string }[];
+  blocker: { kind: string; detail: string } | null;
+  lastCompletedStep: string;
+  submitButtonFound: boolean;
+  screenshotPngBase64: string | null;
+  at: string | null;
+}
+
+export interface ApplicationEventDto {
+  id: string;
+  eventType: string;
+  fromStatus: string | null;
+  toStatus: string | null;
+  actor: string;
+  details: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface EvidenceDto {
+  id: string;
+  kind: string;
+  uri: string | null;
+  referenceCode: string | null;
+  notes: string | null;
+  recordedBy: string;
+  capturedAt: string;
+}
+
+export interface ApplicationDetailDto {
+  application: ApplicationDto;
+  job: JobDetailDto;
+  research: ResearchDto | null;
+  documents: DocumentDto[];
+  qaReviews: QaReviewDto[];
+  formPlan: FormPlanDto | null;
+  browserResult: BrowserResultDto | null;
+  browserPrepApprovedAt: string | null;
+  evidence: EvidenceDto[];
+  events: ApplicationEventDto[];
+  tasks: { id: string; kind: string; status: string; attempts: number; lastError: string | null; createdAt: string; finishedAt: string | null; model: string | null }[];
+  openActions: HumanActionDto[];
+  /** Which buttons make sense right now. */
+  can: { approveBrowserPrep: boolean; recordSubmission: boolean; withdraw: boolean; regenerate: boolean; answerQuestions: boolean; recordOutcome: boolean };
+}
+
+export interface CandidateFactDto {
+  key: string;
+  category: string;
+  subject: string | null;
+  statement: string;
+  status: string;
+  evidenceLabels: string[];
+  source: string;
+  resumeSafe: boolean;
+  prohibited: boolean;
+  periodText: string | null;
+  humanEdited: boolean;
+  verifiedAt: string | null;
+  updatedAt: string;
+}
+
+export interface FactChangeDto {
+  id: number;
+  factKey: string;
+  changeType: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  actor: string;
+  createdAt: string;
+}
+
+export interface FactsDto {
+  profileVersion: { version: number; factCount: number; createdAt: string } | null;
+  facts: CandidateFactDto[];
+  changes: FactChangeDto[];
+}
+
+export interface WatchlistItemDto {
+  id: string;
+  employerName: string;
+  careersUrl: string | null;
+  website: string | null;
+  sector: string;
+  categoryHints: string[];
+  region: string | null;
+  reason: string | null;
+  origin: string;
+  suggestedByAgent: string | null;
+  status: string;
+  detectedAdapter: string | null;
+  detectedBoardToken: string | null;
+  discoverySourceId: string | null;
+  lastCheckedAt: string | null;
+  checkNote: string | null;
+  createdAt: string;
+}
+
+export interface CommunicationDto {
+  id: string;
+  direction: string;
+  status: string;
+  source: string;
+  fromAddress: string | null;
+  subject: string | null;
+  body: string | null;
+  classification: string;
+  classificationConfidence: number | null;
+  classifiedByModel: string | null;
+  suggestedStatus: string | null;
+  applicationId: string | null;
+  jobTitle: string | null;
+  employer: string | null;
+  extracted: Record<string, unknown> | null;
+  inReplyToId: string | null;
+  occurredAt: string;
+}
+
+export interface PipelineOverviewDto {
+  discoveredToday: number;
+  qualifiedToday: number;
+  documentsGenerated24h: number;
+  packagesPassedQa24h: number;
+  applicationsInPreparation: number;
+  applicationsReady: number;
+  applicationsBlocked: number;
+  submittedVerified: number;
+  submittedUnverified: number;
+  agentFailures24h: number;
+  activity: { at: string; actor: string; label: string; applicationId: string | null }[];
+}
+
+export interface FlagsDto {
+  browser_prep_requires_approval: boolean;
+  allow_fable_unattended: boolean;
+  cover_letter_mode: "always" | "when_useful" | "never";
 }

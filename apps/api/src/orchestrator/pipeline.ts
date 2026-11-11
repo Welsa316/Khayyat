@@ -70,12 +70,12 @@ export async function openNewApplications(db: Db, timezone: string): Promise<num
     const today = (
       await client.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM applications
-          WHERE created_at >= (date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1)`,
+          WHERE created_at >= (date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1) AND NOT is_test`,
         [timezone],
       )
     ).rows[0]!.n;
     const active = (
-      await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM applications WHERE status = ANY($1::text[])`, [ACTIVE_PREPARATION_STATUSES])
+      await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM applications WHERE status = ANY($1::text[]) AND NOT is_test`, [ACTIVE_PREPARATION_STATUSES])
     ).rows[0]!.n;
     const room = Math.min(settings.max_new_applications_per_day - today, settings.max_active_applications - active);
     if (room <= 0) return 0;
@@ -88,7 +88,7 @@ export async function openNewApplications(db: Db, timezone: string): Promise<num
               COALESCE(j.application_url, (SELECT p.source_url FROM job_postings p WHERE p.job_id = j.id ORDER BY p.is_active DESC, p.last_seen_at DESC LIMIT 1)) AS url
          FROM jobs j
          JOIN job_evaluations ev ON ev.job_id = j.id AND ev.is_current AND ev.candidate_id = $1
-        WHERE j.is_active AND j.pipeline_status = 'shortlisted'
+        WHERE j.is_active AND j.pipeline_status = 'shortlisted' AND NOT j.is_test
           AND ev.routing IN ('priority', 'secondary') AND ev.verdict IN ('qualified', 'stretch')
           AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.candidate_id = $1 AND a.job_id = j.id)
           AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.candidate_id = $1 AND a.employer_id = j.employer_id

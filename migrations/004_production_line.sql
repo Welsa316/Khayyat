@@ -37,6 +37,8 @@ ALTER TABLE jobs ADD COLUMN education_required text;
 ALTER TABLE jobs ADD COLUMN certifications_required text[] NOT NULL DEFAULT '{}';
 ALTER TABLE jobs ADD COLUMN technologies text[] NOT NULL DEFAULT '{}';
 ALTER TABLE jobs ADD COLUMN application_url text;
+-- Fixture jobs (the local mock employer) never count toward caps or metrics.
+ALTER TABLE jobs ADD COLUMN is_test boolean NOT NULL DEFAULT false;
 
 ALTER TABLE job_triage_decisions ADD COLUMN confidence text CHECK (confidence IN ('high', 'medium', 'low'));
 ALTER TABLE job_triage_decisions ADD COLUMN escalated boolean NOT NULL DEFAULT false;
@@ -204,6 +206,7 @@ ALTER TABLE applications ADD COLUMN research_id uuid;
 ALTER TABLE applications ADD COLUMN failure_count integer NOT NULL DEFAULT 0;
 ALTER TABLE applications ADD COLUMN last_error text;
 ALTER TABLE applications ADD COLUMN status_changed_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE applications ADD COLUMN is_test boolean NOT NULL DEFAULT false;
 -- Whoever starts a submission must take this key first; a second attempt with
 -- the same key is a duplicate and is refused by the unique index.
 ALTER TABLE applications ADD COLUMN submission_key text UNIQUE;

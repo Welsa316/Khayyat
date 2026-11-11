@@ -5,7 +5,7 @@
     "hash-password": "tsx src/scripts/hash-password.ts"
   },
   "dependencies": {
-    "@ra/agents": "*", "@ra/database": "*", "@ra/document-engine": "*", "@ra/job-scoring": "*", "@ra/shared": "*",
+    "@ra/agents": "*", "@ra/database": "*", "@ra/document-engine": "*", "@ra/job-scoring": "*", "@ra/mock-employer": "*", "@ra/shared": "*",
     "croner": "^11.0.0", "express": "^5.3.0", "helmet": "^8.1.0", "zod": "^4.6.7"
   },
   "devDependencies": { "@types/express": "^5.0.3" } }

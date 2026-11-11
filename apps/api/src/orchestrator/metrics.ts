@@ -43,7 +43,7 @@ export async function computeRunMetrics(db: Queryable, runId: string, timezone: 
     backlog_awaiting_triage: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'awaiting_triage' AND is_active`),
     backlog_awaiting_evaluation: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'awaiting_evaluation' AND is_active`),
     applications_ready_for_review: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_review'`),
-    applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL`),
+    applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL AND NOT is_test`),
     open_human_actions: await count(`SELECT count(*)::int AS n FROM human_actions WHERE status = 'open'`),
     failed_tasks: await count(`SELECT count(*)::int AS n FROM tasks WHERE workflow_run_id = $1 AND status = 'failed'`, [runId]),
     agent_runs: await count(
@@ -124,19 +124,19 @@ export async function computeBriefingMetrics(db: Queryable, briefingRunId: strin
   const count = async (sql: string) => (await db.query<{ n: number }>(sql)).rows[0]?.n ?? 0;
   const since = `now() - interval '24 hours'`;
   const pipeline: Record<string, number> = {
-    applications_opened_24h: await count(`SELECT count(*)::int AS n FROM applications WHERE created_at > ${since}`),
+    applications_opened_24h: await count(`SELECT count(*)::int AS n FROM applications WHERE created_at > ${since} AND NOT is_test`),
     documents_generated_24h: await count(`SELECT count(*)::int AS n FROM document_versions WHERE origin = 'agent_generated' AND created_at > ${since}`),
     packages_passed_qa_24h: await count(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'passed' AND created_at > ${since}`),
     packages_failed_qa_24h: await count(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'failed' AND created_at > ${since}`),
-    applications_ready_to_submit: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission'`),
-    applications_blocked: await count(`SELECT count(*)::int AS n FROM applications WHERE status IN ('needs_human_action', 'failed')`),
+    applications_ready_to_submit: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission' AND NOT is_test`),
+    applications_blocked: await count(`SELECT count(*)::int AS n FROM applications WHERE status IN ('needs_human_action', 'failed') AND NOT is_test`),
     applications_in_preparation: await count(
       `SELECT count(*)::int AS n FROM applications WHERE status IN ('qualified','researching','generating_documents','qa_pending','documents_ready','queued_for_application','preparing_application')`,
     ),
     applications_submitted_verified_24h: await count(
       `SELECT count(*)::int AS n FROM application_events WHERE to_status = 'submitted' AND created_at > ${since}`,
     ),
-    applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL`),
+    applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL AND NOT is_test`),
     agent_failures_24h: await count(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed', 'timed_out', 'invalid_output') AND started_at > ${since}`),
     employer_responses_24h: await count(
       `SELECT count(*)::int AS n FROM communications WHERE direction = 'inbound' AND classification IN ('interview_invitation','positive_response','rejection','information_request') AND created_at > ${since}`,

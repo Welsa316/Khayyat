@@ -8,9 +8,12 @@ import { verifyPassword } from "./auth/password.js";
 import { clearSession, hasValidSession, issueSession, loginLimiter, requireUser } from "./auth/session.js";
 import type { Config } from "./config.js";
 import type { Orchestrator } from "./orchestrator/loop.js";
+import { IllegalTransitionError } from "@ra/database";
+import { applicationsRouter } from "./routes/applications.js";
 import { candidateRouter } from "./routes/candidate.js";
 import { jobsRouter } from "./routes/jobs.js";
 import { operationsRouter } from "./routes/operations.js";
+import { watchlistRouter } from "./routes/watchlist.js";
 import { workerRouter } from "./routes/worker.js";
 
 export const VERSION = "0.1.0";
@@ -83,6 +86,8 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
   app.use("/api", user, jobsRouter(db));
   app.use("/api", user, operationsRouter(db, orchestrator, config.APP_TIMEZONE, VERSION));
   app.use("/api", user, candidateRouter(db));
+  app.use("/api", user, applicationsRouter(db, orchestrator));
+  app.use("/api", user, watchlistRouter(db, orchestrator));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
   });
@@ -102,6 +107,11 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {
       res.status(400).json({ error: "Invalid request.", issues: err.issues.slice(0, 10).map((i) => ({ path: i.path.join("."), message: i.message })) });
+      return;
+    }
+    // The lifecycle refuses illegal moves (in code and in the database): a conflict, not a crash.
+    if (err instanceof IllegalTransitionError || ["23514", "23505"].includes((err as { code?: string }).code ?? "")) {
+      res.status(409).json({ error: (err as Error).message });
       return;
     }
     const status = (err as { status?: number }).status;

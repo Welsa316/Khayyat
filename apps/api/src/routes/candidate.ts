@@ -1,8 +1,9 @@
 import { audit, type Db } from "@ra/database";
-import type { CandidateDto, CategoryDto } from "@ra/shared/api-types";
+import type { CandidateDto, CategoryDto, FactsDto } from "@ra/shared/api-types";
 import { Router } from "express";
 import { z } from "zod";
 import { generateWorkerToken, hashWorkerToken } from "../auth/worker-auth.js";
+import { createFact, deleteFact, editFact } from "../candidate/facts.js";
 import { importCandidateDocuments, importRequestSchema } from "../candidate/import.js";
 import { loadCategories, primaryCandidateId } from "../orchestrator/context.js";
 import { iso } from "./mappers.js";
@@ -20,7 +21,9 @@ export function candidateRouter(db: Db): Router {
       minHourlyRateWithMedical: c.min_hourly_rate_with_medical, minAnnualSalaryFullTime: c.min_annual_salary_full_time,
       partTimeMinHourlyWithMedical: c.part_time_min_hourly_with_medical, lightPresenceRelocationFloor: c.light_presence_relocation_floor,
       fullRelocationFloor: c.full_relocation_floor, localOnly: c.local_only, titleIncludePatterns: c.title_include_patterns,
-      titleExcludePatterns: c.title_exclude_patterns,
+      titleExcludePatterns: c.title_exclude_patterns, preferredAnnualTarget: c.preferred_annual_target,
+      flexibleAnnualMinimum: c.flexible_annual_minimum, flexibleMinimumRequiresBenefits: c.flexible_minimum_requires_benefits,
+      searchRegions: c.search_regions ?? [], allowUsRemote: c.allow_us_remote,
     }));
     const exclusions = (await db.query(`SELECT id, pattern, kind, reason FROM employer_exclusions ORDER BY kind, pattern`)).rows;
     if (!candidateId) {
@@ -100,6 +103,89 @@ export function candidateRouter(db: Db): Router {
     res.json({ ok: true });
   });
 
+  // ---- Verified fact store: what every generated document may cite
+  router.get("/candidate/facts", async (_req, res) => {
+    const candidateId = await primaryCandidateId(db);
+    if (!candidateId) {
+      res.json({ profileVersion: null, facts: [], changes: [] } satisfies FactsDto);
+      return;
+    }
+    const [facts, changes, version] = await Promise.all([
+      db.query(`SELECT * FROM candidate_facts WHERE candidate_id = $1 ORDER BY category, sort_order, fact_key`, [candidateId]),
+      db.query(`SELECT * FROM candidate_fact_changes WHERE candidate_id = $1 ORDER BY id DESC LIMIT 100`, [candidateId]),
+      db.query(`SELECT version, fact_count, created_at FROM candidate_profile_versions WHERE candidate_id = $1 ORDER BY version DESC LIMIT 1`, [candidateId]),
+    ]);
+    const dto: FactsDto = {
+      profileVersion: version.rows[0] ? { version: version.rows[0].version, factCount: version.rows[0].fact_count, createdAt: iso(version.rows[0].created_at)! } : null,
+      facts: facts.rows.map((f) => ({
+        key: f.fact_key, category: f.category, subject: f.subject, statement: f.statement, status: f.status, evidenceLabels: f.evidence_labels,
+        source: f.source, resumeSafe: f.resume_safe, prohibited: f.prohibited, periodText: f.period_text, humanEdited: f.human_edited,
+        verifiedAt: iso(f.verified_at), updatedAt: iso(f.updated_at)!,
+      })),
+      changes: changes.rows.map((c) => ({
+        id: Number(c.id), factKey: c.fact_key, changeType: c.change_type, before: c.before, after: c.after, actor: c.actor, createdAt: iso(c.created_at)!,
+      })),
+    };
+    res.json(dto);
+  });
+
+  const FACT_CATEGORIES = [
+    "contact", "education", "employment", "client_project", "personal_project", "collaborative_project", "skill",
+    "certification", "accomplishment", "work_authorization", "preference", "other",
+  ] as const;
+
+  router.patch("/candidate/facts/:key", async (req, res) => {
+    const candidateId = await primaryCandidateId(db);
+    if (!candidateId) {
+      res.status(409).json({ error: "Import the candidate profile first." });
+      return;
+    }
+    const key = z.string().max(120).parse(req.params.key);
+    const body = z
+      .object({
+        statement: z.string().min(1).max(2000).optional(),
+        status: z.enum(["confirmed", "inferred", "unverified"]).optional(),
+        subject: z.string().max(200).nullable().optional(),
+        periodText: z.string().max(120).nullable().optional(),
+        resumeSafe: z.boolean().optional(),
+        prohibited: z.boolean().optional(),
+        category: z.enum(FACT_CATEGORIES).optional(),
+      })
+      .parse(req.body);
+    await editFact(db, candidateId, key, body, "walid");
+    res.json({ ok: true });
+  });
+
+  router.post("/candidate/facts", async (req, res) => {
+    const candidateId = await primaryCandidateId(db);
+    if (!candidateId) {
+      res.status(409).json({ error: "Import the candidate profile first." });
+      return;
+    }
+    const body = z
+      .object({
+        category: z.enum(FACT_CATEGORIES),
+        subject: z.string().max(200).nullable().default(null),
+        statement: z.string().min(1).max(2000),
+        status: z.enum(["confirmed", "inferred", "unverified"]).default("unverified"),
+        resumeSafe: z.boolean().default(true),
+        periodText: z.string().max(120).nullable().default(null),
+      })
+      .parse(req.body);
+    const key = await createFact(db, candidateId, body, "walid");
+    res.status(201).json({ key });
+  });
+
+  router.delete("/candidate/facts/:key", async (req, res) => {
+    const candidateId = await primaryCandidateId(db);
+    if (!candidateId) {
+      res.status(409).json({ error: "Import the candidate profile first." });
+      return;
+    }
+    await deleteFact(db, candidateId, z.string().max(120).parse(req.params.key), "walid");
+    res.json({ ok: true });
+  });
+
   router.patch("/categories/:key", async (req, res) => {
     const key = z.string().parse(req.params.key);
     const body = z
@@ -113,6 +199,11 @@ export function candidateRouter(db: Db): Router {
         fullRelocationFloor: money.optional(),
         titleIncludePatterns: z.array(z.string().min(2).max(60)).max(80).optional(),
         titleExcludePatterns: z.array(z.string().min(2).max(60)).max(80).optional(),
+        preferredAnnualTarget: money.optional(),
+        flexibleAnnualMinimum: money.optional(),
+        flexibleMinimumRequiresBenefits: z.boolean().optional(),
+        searchRegions: z.array(z.string().min(2).max(60)).max(40).optional(),
+        allowUsRemote: z.boolean().optional(),
       })
       .parse(req.body);
     const columns: [string, unknown][] = [
@@ -120,6 +211,9 @@ export function candidateRouter(db: Db): Router {
       ["min_annual_salary_full_time", body.minAnnualSalaryFullTime], ["part_time_min_hourly_with_medical", body.partTimeMinHourlyWithMedical],
       ["light_presence_relocation_floor", body.lightPresenceRelocationFloor], ["full_relocation_floor", body.fullRelocationFloor],
       ["title_include_patterns", body.titleIncludePatterns], ["title_exclude_patterns", body.titleExcludePatterns],
+      ["preferred_annual_target", body.preferredAnnualTarget], ["flexible_annual_minimum", body.flexibleAnnualMinimum],
+      ["flexible_minimum_requires_benefits", body.flexibleMinimumRequiresBenefits], ["search_regions", body.searchRegions],
+      ["allow_us_remote", body.allowUsRemote],
     ];
     const sets = columns.filter(([, v]) => v !== undefined);
     if (!sets.length) {
