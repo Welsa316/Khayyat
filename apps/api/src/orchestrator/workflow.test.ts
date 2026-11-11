@@ -240,4 +240,10 @@ describe("daily discovery workflow", () => {
     const allowed = await claimTask(db, { workerId, kinds: ["daily_report"], leaseSeconds: 60, globalMaxConcurrency: 8, timezone: "America/Chicago", allowFable: true });
     expect(allowed?.model).toBe("fable");
   });
+
+  it("never hands out a task whose fallback model is Fable", async () => {
+    await db.query(`UPDATE agent_configs SET fallback_model = 'claude-fable-5-1' WHERE agent_key = 'chief_of_staff'`);
+    await startWorkflowRun(db, { trigger: "manual", idempotencyKey: "brief-fb", kind: "daily_briefing" });
+    expect(await claimTask(db, { workerId, kinds: ["daily_report"], leaseSeconds: 60, globalMaxConcurrency: 8, timezone: "America/Chicago" })).toBeNull();
+  });
 });

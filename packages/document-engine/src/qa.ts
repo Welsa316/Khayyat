@@ -1,4 +1,5 @@
 import type { ContactBlock, CoverLetterContent, QaFinding, ResumeContent } from "@ra/shared";
+import { normalizeDashes } from "./render.js";
 
 // Deterministic QA: everything a program can check without judgment. It runs
 // before the Opus review (which only sees packages that pass here) and again
@@ -98,7 +99,7 @@ export function deterministicQa(input: DeterministicQaInput): QaFinding[] {
       } else if (fact.status !== "confirmed") {
         findings.push(finding({ check: "unverified_fact", severity: "blocker", document: claim.document, location: claim.location, issue: `Rests on a ${fact.status} fact (${key}).`, fix: "Remove the claim, or verify the fact in the profile first." }));
       } else if (!fact.resumeSafe) {
-        findings.push(finding({ check: "fact_citation", severity: "major", document: claim.document, location: claim.location, issue: `Cites a fact not meant for documents (${key}).`, fix: "Cite a document-safe fact instead." }));
+        findings.push(finding({ check: "fact_citation", severity: "blocker", document: claim.document, location: claim.location, issue: `Cites a fact not meant for documents (${key}).`, fix: "Cite a document-safe fact instead." }));
       }
     }
   }
@@ -122,6 +123,18 @@ export function deterministicQa(input: DeterministicQaInput): QaFinding[] {
     if (value && !resumeText.includes(normalize(value))) {
       findings.push(finding({ check: "contact", severity: "blocker", document: "resume", location: "Header", issue: `The PDF text does not contain the verified ${label}.`, fix: "Re-render from the verified contact block." }));
     }
+  }
+
+  // 3b. The PDF must say what the structured content says: every bullet appears
+  // in the extracted text, so a rendering bug cannot ship unreviewed wording.
+  const flat = resumeText.replace(/[^a-z0-9]+/g, "");
+  const bullets = [...input.resume.content.experience, ...input.resume.content.projects].flatMap((e) => e.bullets.map((b) => b.text));
+  const missing = bullets.filter((b) => {
+    const key = normalizeDashes(b).toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 40);
+    return key.length >= 12 && !flat.includes(key);
+  });
+  if (missing.length) {
+    findings.push(finding({ check: "rendered_content", severity: "blocker", document: "resume", location: null, issue: `${missing.length} bullet(s) are not in the PDF text, starting "${missing[0]!.slice(0, 60)}".`, fix: "Re-render from the structured content." }));
   }
 
   // 4. ATS readability: the PDF must have real, extractable text with standard headings.

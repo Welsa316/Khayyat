@@ -1,4 +1,5 @@
-import type { DbClient, Queryable } from "@ra/database";
+import { transitionApplication, type DbClient, type Queryable } from "@ra/database";
+import type { ApplicationStatus } from "@ra/shared";
 import { profileHash, type CandidateFact, type FactCategory } from "@ra/document-engine";
 
 // The verified fact store. Imports refresh facts derived from Walid's
@@ -181,6 +182,8 @@ export async function editFact(db: Queryable, candidateId: string, factKey: stri
   const type = edit.status && edit.status !== row.status ? (edit.status === "confirmed" ? "verified" : "unverified") : "updated";
   await logChange(db, candidateId, factKey, type, before, after, actor);
   await snapshotProfileVersion(db, candidateId, `dashboard ${type}`);
+  // Verifying adds a citable fact and breaks nothing; any other change may.
+  if (type !== "verified") await invalidateDocumentsCiting(db, factKey, actor);
 }
 
 export async function createFact(
@@ -206,4 +209,39 @@ export async function deleteFact(db: Queryable, candidateId: string, factKey: st
   if (!rows[0]) throw Object.assign(new Error("Fact not found."), { status: 404 });
   await logChange(db, candidateId, factKey, "deleted", snapshot(rows[0]), null, actor);
   await snapshotProfileVersion(db, candidateId, "dashboard deleted");
+  await invalidateDocumentsCiting(db, factKey, actor);
+}
+
+const NOT_YET_SUBMITTED = ["generating_documents", "qa_pending", "documents_ready", "queued_for_application", "preparing_application", "ready_for_submission", "needs_human_action"];
+
+/**
+ * A document that cites a fact Walid changed or removed was reviewed against
+ * the old fact. Unsubmitted applications using it go back to document
+ * generation with a fresh revision; nothing stale is attached or submitted.
+ */
+export async function invalidateDocumentsCiting(db: Queryable, factKey: string, actor: string): Promise<number> {
+  const { rows } = await db.query<{ application_id: string; status: string }>(
+    `SELECT DISTINCT d.application_id, a.status FROM document_versions d JOIN applications a ON a.id = d.application_id
+      WHERE d.qa_status IN ('pending', 'passed') AND d.structured_content::text LIKE $1 AND a.status = ANY($2::text[])`,
+    [`%"${factKey.replace(/[%_\\]/g, (c) => `\\${c}`)}"%`, NOT_YET_SUBMITTED],
+  );
+  for (const { application_id: id, status } of rows) {
+    await db.query(`UPDATE document_versions SET qa_status = 'superseded' WHERE application_id = $1 AND qa_status IN ('pending', 'passed')`, [id]);
+    await db.query(
+      `UPDATE applications SET document_revisions = document_revisions + 1, form_plan = NULL, browser_result = NULL, browser_prep_approved_at = NULL WHERE id = $1`,
+      [id],
+    );
+    await db.query(
+      `UPDATE human_actions SET status = 'dismissed', resolved_at = now(), resolution_note = 'Documents regenerating: a cited fact changed'
+        WHERE application_id = $1 AND status = 'open' AND kind = 'final_submission_approval'`,
+      [id],
+    );
+    await db.query(`UPDATE tasks SET status = 'cancelled', finished_at = now(), last_error = 'Cancelled: a cited fact changed' WHERE application_id = $1 AND status IN ('queued', 'deferred')`, [id]);
+    if (status === "generating_documents") continue; // already regenerating; the new revision key restarts it
+    const path: ApplicationStatus[] = status === "documents_ready" || status === "qa_pending" ? ["generating_documents"] : status === "needs_human_action" ? ["generating_documents"] : ["needs_human_action", "generating_documents"];
+    for (const to of path) {
+      await transitionApplication(db, { applicationId: id, to, actor, eventType: "fact_changed", details: { factKey } });
+    }
+  }
+  return rows.length;
 }

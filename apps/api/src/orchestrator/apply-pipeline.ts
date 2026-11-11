@@ -21,6 +21,7 @@ import {
   resumeTaskOutputSchema,
   scoutingTaskOutputSchema,
   SUBMITTED_STATUSES,
+  sensitiveTopic,
   type ApplicationStatus,
   type BrowserResult,
   type CoverLetterContent,
@@ -29,6 +30,7 @@ import {
   type TaskKind,
 } from "@ra/shared";
 import { z } from "zod";
+import { snapshotProfileVersion } from "../candidate/facts.js";
 import { contactBlock, loadApplication, loadFacts, loadJobBrief, toQaFacts } from "./document-context.js";
 import { openReadyAction } from "./pipeline.js";
 
@@ -125,7 +127,8 @@ async function storeDocument(
   ).rows[0]!.v;
   // Regeneration creates a new version; earlier ones stay, marked superseded.
   await ctx.client.query(
-    `UPDATE document_versions SET qa_status = 'superseded' WHERE application_id = $1 AND kind = $2 AND qa_status IN ('pending', 'failed')`,
+    `UPDATE document_versions SET qa_status = 'superseded' WHERE application_id = $1 AND qa_status IN ('pending', 'failed', 'passed')
+       AND (kind = $2 OR ($2 = 'tailored_resume' AND kind = 'cover_letter'))`,
     [args.applicationId, args.kind],
   );
   const sha = createHash("sha256").update(`${next}\n${JSON.stringify(args.structured)}`).digest("hex");
@@ -151,7 +154,8 @@ async function storeDocument(
 }
 
 async function profileVersion(client: DbClient, candidateId: string): Promise<string | null> {
-  return (await client.query<{ id: string }>(`SELECT id FROM candidate_profile_versions WHERE candidate_id = $1 ORDER BY version DESC LIMIT 1`, [candidateId])).rows[0]?.id ?? null;
+  // The version whose hash matches the facts now, not merely the newest row.
+  return (await snapshotProfileVersion(client, candidateId, "document generated")).id;
 }
 
 async function applyResume(ctx: CompletionContext, out: z.infer<typeof resumeTaskOutputSchema>) {
@@ -168,6 +172,11 @@ async function applyResume(ctx: CompletionContext, out: z.infer<typeof resumeTas
 async function applyCoverLetter(ctx: CompletionContext, out: z.infer<typeof coverLetterTaskOutputSchema>) {
   const { applicationId } = appInput.parse(ctx.task.input);
   if (!out.content.needed || !out.content.letter) {
+    // An earlier letter was reviewed with an earlier resume: it never rides along.
+    await ctx.client.query(
+      `UPDATE document_versions SET qa_status = 'superseded' WHERE application_id = $1 AND kind = 'cover_letter' AND qa_status IN ('pending', 'passed', 'failed')`,
+      [applicationId],
+    );
     await recordApplicationEvent(ctx.client, applicationId, "cover_letter_skipped", "application_writer", { reason: out.content.reason });
     return { skipped: true, reason: out.content.reason };
   }
@@ -270,6 +279,14 @@ async function applyQa(ctx: CompletionContext, out: z.infer<typeof qaTaskOutputS
 
 async function applyPreparation(ctx: CompletionContext, out: z.infer<typeof preparationTaskOutputSchema>) {
   const { applicationId } = appInput.parse(ctx.task.input);
+  // The worker's plan is not trusted on sensitive questions: anything that
+  // reads as one is cleared and left for Walid, whatever the worker sent.
+  for (const field of out.plan.fields) {
+    const topic = field.type === "file" ? null : sensitiveTopic(field.label);
+    if (topic && field.answerSource !== "human") {
+      Object.assign(field, { status: "sensitive", value: null, factKeys: [], answerSource: "human", note: `Asks about ${topic}: only Walid answers this.` });
+    }
+  }
   const browserCapable = out.plan.inspected && ["greenhouse", "lever", "mock_ats"].includes(out.plan.adapter);
   await ctx.client.query(`UPDATE applications SET form_plan = $2, lane = $3, application_url = COALESCE($4, application_url) WHERE id = $1`, [
     applicationId,

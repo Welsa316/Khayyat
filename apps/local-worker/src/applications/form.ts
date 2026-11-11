@@ -1,4 +1,4 @@
-import type { CitableFact, FormField, FormPlan } from "@ra/shared";
+import { sensitiveTopic, type CitableFact, type FormField, type FormPlan } from "@ra/shared";
 
 // Form inspection and the deterministic half of answer mapping. Greenhouse
 // publishes each job's application questions through its public Job Board
@@ -135,17 +135,6 @@ export interface MappingContext {
 }
 
 type Mapped = Pick<FormField, "status" | "value" | "factKeys" | "answerSource" | "note">;
-const SENSITIVE: [RegExp, string][] = [
-  [/salary|compensation|pay (rate|expectation)|desired pay|expected pay/i, "salary expectations"],
-  [/start date|available to start|availability|notice period|when can you start/i, "start date or availability"],
-  [/relocat/i, "relocation"],
-  [/willing to travel|travel requirement/i, "travel"],
-  [/clearance/i, "security clearance"],
-  [/convicted|criminal|felony|misdemeanor|background check/i, "criminal history or background check"],
-  [/gender|race|ethnic|hispanic|latino|veteran|disabilit|pronoun|sexual orientation|transgender/i, "voluntary self-identification"],
-  [/certify|attest|acknowledge|consent|privacy (policy|notice)|i agree|terms/i, "a legal attestation"],
-  [/non-?compete|non-?solicit/i, "contractual restrictions"],
-];
 
 function fact(ctx: MappingContext, key: string): CitableFact | undefined {
   return ctx.facts.find((f) => f.key === key);
@@ -178,9 +167,8 @@ export function mapStandardAnswer(q: InspectedQuestion, ctx: MappingContext): Ma
       ? { status: "needs_human", value: null, factKeys: [], answerSource: "human", note: isLetter ? "A cover letter is required but none was generated." : "No QA-passed resume." }
       : { status: "ready", value: null, factKeys: [], answerSource: "document", note: "Optional; left empty." };
   }
-  for (const [pattern, what] of SENSITIVE) {
-    if (pattern.test(label)) return { status: "sensitive", value: null, factKeys: [], answerSource: "human", note: `Asks about ${what}: only Walid answers this.` };
-  }
+  const topic = sensitiveTopic(q.label);
+  if (topic) return { status: "sensitive", value: null, factKeys: [], answerSource: "human", note: `Asks about ${topic}: only Walid answers this.` };
 
   const name = fact(ctx, "contact.name");
   const [first, ...rest] = (name?.statement ?? "").split(/\s+/);

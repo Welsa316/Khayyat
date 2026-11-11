@@ -92,7 +92,7 @@ export async function openNewApplications(db: Db, timezone: string): Promise<num
           AND ev.routing IN ('priority', 'secondary') AND ev.verdict IN ('qualified', 'stretch')
           AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.candidate_id = $1 AND a.job_id = j.id)
           AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.candidate_id = $1 AND a.employer_id = j.employer_id
-                            AND a.normalized_title = j.normalized_title AND a.status <> 'withdrawn')
+                            AND a.normalized_title = j.normalized_title AND (a.status <> 'withdrawn' OR a.submitted_at IS NOT NULL))
         ORDER BY CASE ev.routing WHEN 'priority' THEN 0 ELSE 1 END, ev.qualification_score DESC, ev.created_at
         LIMIT $2`,
       [candidateId, room],
@@ -204,7 +204,7 @@ async function advanceOne(client: DbClient, app: PipelineApp, coverLetterMode: s
     case "researching": {
       const settings = await getSettings(client);
       const cached = await client.query<{ id: string }>(
-        `SELECT id FROM employer_research WHERE employer_id = $1 AND expires_at > now()
+        `SELECT id FROM employer_research WHERE employer_id = $1 AND expires_at > now() AND legitimacy <> 'concerns'
            AND researched_at > now() - make_interval(days => $2) ORDER BY researched_at DESC LIMIT 1`,
         [app.employer_id, settings.research_cache_days],
       );
@@ -370,9 +370,11 @@ export async function reconcilePipeline(db: Db): Promise<{ withdrawn: number }> 
     [[...ACTIVE_PREPARATION_STATUSES, "needs_human_action", "failed", "ready_for_submission"]],
   );
   let withdrawn = 0;
+  const preSubmission = [...ACTIVE_PREPARATION_STATUSES, "needs_human_action", "failed", "ready_for_submission"] as ApplicationStatus[];
   for (const { id } of rows) {
+    try {
     await withTransaction(db, async (client) => {
-      await transitionApplication(client, { applicationId: id, to: "withdrawn", actor: "reconciliation", eventType: "posting_closed" });
+      await transitionApplication(client, { applicationId: id, to: "withdrawn", actor: "reconciliation", eventType: "posting_closed", expectedFrom: preSubmission });
       await client.query(
         `UPDATE tasks SET status = 'cancelled', finished_at = now(), last_error = 'Cancelled: the posting closed'
           WHERE application_id = $1 AND status IN ('queued', 'deferred')`,
@@ -385,6 +387,9 @@ export async function reconcilePipeline(db: Db): Promise<{ withdrawn: number }> 
       );
     });
     withdrawn += 1;
+    } catch {
+      // It moved on (for example, Walid submitted it meanwhile): leave it alone.
+    }
   }
   await audit(db, { actorType: "system", action: "pipeline.reconciled", details: { withdrawn } });
   return { withdrawn };

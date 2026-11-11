@@ -42,7 +42,7 @@ export async function computeRunMetrics(db: Queryable, runId: string, timezone: 
     shortlist_total_active: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'shortlisted' AND is_active`),
     backlog_awaiting_triage: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'awaiting_triage' AND is_active`),
     backlog_awaiting_evaluation: await count(`SELECT count(*)::int AS n FROM jobs WHERE pipeline_status = 'awaiting_evaluation' AND is_active`),
-    applications_ready_for_review: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_review'`),
+    applications_ready_for_review: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission' AND NOT is_test`),
     applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL AND NOT is_test`),
     open_human_actions: await count(`SELECT count(*)::int AS n FROM human_actions WHERE status = 'open'`),
     failed_tasks: await count(`SELECT count(*)::int AS n FROM tasks WHERE workflow_run_id = $1 AND status = 'failed'`, [runId]),
@@ -131,7 +131,7 @@ export async function computeBriefingMetrics(db: Queryable, briefingRunId: strin
     applications_ready_to_submit: await count(`SELECT count(*)::int AS n FROM applications WHERE status = 'ready_for_submission' AND NOT is_test`),
     applications_blocked: await count(`SELECT count(*)::int AS n FROM applications WHERE status IN ('needs_human_action', 'failed') AND NOT is_test`),
     applications_in_preparation: await count(
-      `SELECT count(*)::int AS n FROM applications WHERE status IN ('qualified','researching','generating_documents','qa_pending','documents_ready','queued_for_application','preparing_application')`,
+      `SELECT count(*)::int AS n FROM applications WHERE NOT is_test AND status IN ('qualified','researching','generating_documents','qa_pending','documents_ready','queued_for_application','preparing_application')`,
     ),
     applications_submitted_verified_24h: await count(
       `SELECT count(*)::int AS n FROM application_events WHERE to_status = 'submitted' AND created_at > ${since}`,

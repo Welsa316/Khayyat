@@ -261,6 +261,7 @@ export function applicationsRouter(db: Db, orchestrator: Orchestrator): Router {
         `UPDATE applications SET document_revisions = document_revisions + 1, form_plan = NULL, browser_result = NULL, browser_prep_approved_at = NULL WHERE id = $1`,
         [appId],
       );
+      await client.query(`UPDATE document_versions SET qa_status = 'superseded' WHERE application_id = $1 AND qa_status IN ('pending', 'passed')`, [appId]);
       if (status === "ready_for_submission") {
         await transitionApplication(client, { applicationId: appId, to: "needs_human_action", actor: "walid", eventType: "regeneration_requested", details: { note } });
         await transitionApplication(client, { applicationId: appId, to: "generating_documents", actor: "walid", eventType: "regeneration_started" });

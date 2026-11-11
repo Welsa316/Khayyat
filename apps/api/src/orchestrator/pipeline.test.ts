@@ -3,6 +3,7 @@ import { freshTestDb, insertWorker } from "@ra/database/testing";
 import { SYNTHETIC_PREFS, SYNTHETIC_TRUTH } from "@ra/document-engine/fixtures";
 import type { ExecutionReport, ResumeContent, TaskKind } from "@ra/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { editFact } from "../candidate/facts.js";
 import { importCandidateDocuments } from "../candidate/import.js";
 import { applyTaskResult, validateTaskOutput } from "./apply-results.js";
 import { hydrateTaskInput } from "./hydrate.js";
@@ -205,6 +206,43 @@ describe("application production line", () => {
     expect(review.verdict).toBe("failed");
     expect(review.deterministic_findings.map((f: { check: string }) => f.check)).toContain("fact_citation");
     expect(await status(id)).toBe("generating_documents");
+  });
+
+  it("never lets a worker auto-answer a sensitive question", async () => {
+    const jobId = await seedQualifiedJob();
+    const id = await toDocumentsReady(jobId);
+    await tick();
+    const plan = structuredClone(readyPlan);
+    plan.plan.fields.push({ id: "q9", label: "What is your desired hourly rate?", type: "text", required: true, options: [], answerSource: "drafted", value: "$30", factKeys: ["contact.name"], status: "drafted", note: null });
+    await finish("application_preparation", plan);
+    const stored = (await db.query(`SELECT form_plan FROM applications WHERE id = $1`, [id])).rows[0].form_plan;
+    expect(stored.fields.find((f: { id: string }) => f.id === "q9")).toMatchObject({ status: "sensitive", value: null });
+    await tick();
+    expect(await status(id)).toBe("needs_human_action");
+  });
+
+  it("never reopens a role that was once submitted, even after withdrawal", async () => {
+    const jobId = await seedQualifiedJob({ employer: "Initech", title: "Software Engineer I" });
+    await tick();
+    const id = (await appFor(jobId))!;
+    await db.query(`INSERT INTO submission_evidence (application_id, kind, reference_code) VALUES ($1, 'ats_reference', 'X')`, [id]);
+    for (const s of ["researching", "generating_documents", "qa_pending", "documents_ready", "queued_for_application", "preparing_application", "ready_for_submission", "submitting"]) {
+      await db.query(`UPDATE applications SET status = $2 WHERE id = $1`, [id, s]);
+    }
+    await db.query(`UPDATE applications SET status = 'submitted', submitted_at = now() WHERE id = $1`, [id]);
+    await db.query(`UPDATE applications SET status = 'withdrawn' WHERE id = $1`, [id]);
+    const repost = await seedQualifiedJob({ employer: "Initech", title: "Software Engineer I" });
+    expect(await openNewApplications(db, TZ)).toBe(0);
+    expect(await appFor(repost)).toBeUndefined();
+  });
+
+  it("sends a ready package back to generation when a fact it cites changes", async () => {
+    const jobId = await seedQualifiedJob();
+    const id = await toDocumentsReady(jobId);
+    const candidateId = (await db.query(`SELECT id FROM candidates WHERE is_primary`)).rows[0].id;
+    await editFact(db, candidateId, "project.widget_tracker.claim.1", { status: "unverified" }, "walid");
+    expect(await status(id)).toBe("generating_documents");
+    expect((await db.query(`SELECT qa_status FROM document_versions WHERE application_id = $1`, [id])).rows.map((r) => r.qa_status)).toEqual(["superseded"]);
   });
 
   it("isolates a failed application: others keep moving", async () => {

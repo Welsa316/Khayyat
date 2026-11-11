@@ -88,7 +88,16 @@ export interface BrowserPrepOptions {
 
 export async function prepareInBrowser(input: BrowserTaskInput, opts: BrowserPrepOptions): Promise<BrowserResult> {
   const headless = opts.headless ?? process.env.RA_BROWSER_HEADLESS === "1";
-  const chrome = await launchChrome({ headless, profileDir: path.join(PROFILE_ROOT, input.applicationId) });
+  let chrome: Awaited<ReturnType<typeof launchChrome>>;
+  try {
+    chrome = await launchChrome({ headless, profileDir: path.join(PROFILE_ROOT, input.applicationId) });
+  } catch (err) {
+    return {
+      outcome: "blocked", finalUrl: input.applicationUrl, filled: [], skipped: [], uploaded: [],
+      blocker: { kind: "page_error", detail: `Could not open the agency's Chrome window: ${(err as Error).message}` },
+      lastCompletedStep: "not started", submitButtonFound: false, screenshotPngBase64: null,
+    };
+  }
   const filled: BrowserResult["filled"] = [];
   const skipped: BrowserResult["skipped"] = [];
   const uploaded: BrowserResult["uploaded"] = [];

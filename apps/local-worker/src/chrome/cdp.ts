@@ -126,7 +126,7 @@ export class CdpConnection {
 
 export interface ChromeInstance {
   connection: CdpConnection;
-  process: ChildProcess;
+  process: ChildProcess | null;
   /** Close the browser (headless) or just disconnect, leaving the window open (visible). */
   dispose(opts?: { keepOpen?: boolean }): Promise<void>;
 }
@@ -140,6 +140,24 @@ export async function launchChrome(opts: { headless: boolean; profileDir?: strin
   const profileDir = opts.profileDir ?? path.join(os.tmpdir(), `ra-chrome-${process.pid}-${Date.now()}`);
   await mkdir(profileDir, { recursive: true });
   const portFile = path.join(profileDir, "DevToolsActivePort");
+  // A window left open for Walid on this profile is reused, not fought over:
+  // a second Chrome on the same profile would just hand off to it.
+  if (opts.profileDir && !opts.headless) {
+    const existing = await readFile(portFile, "utf8").catch(() => "");
+    const [oldPort, oldPath] = existing.trim().split("\n");
+    if (oldPort && oldPath) {
+      const reused = await CdpConnection.connect(`ws://127.0.0.1:${oldPort}${oldPath}`).catch(() => null);
+      if (reused) {
+        return {
+          connection: reused,
+          process: null,
+          async dispose() {
+            reused.close();
+          },
+        };
+      }
+    }
+  }
   await rm(portFile, { force: true });
   const args = [
     `--user-data-dir=${profileDir}`,

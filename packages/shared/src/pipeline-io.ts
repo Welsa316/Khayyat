@@ -428,3 +428,24 @@ export const browserTaskInputSchema = z.object({
   documents: z.array(z.object({ documentId: z.string().uuid(), kind: z.enum(["tailored_resume", "cover_letter"]), fileName: z.string() })),
 });
 export type BrowserTaskInput = z.infer<typeof browserTaskInputSchema>;
+
+// Questions only Walid may answer. Shared by the worker (mapping) and the API
+// (which re-checks every stored form plan), so a missed pattern in one place
+// or a buggy worker cannot auto-answer them.
+export const SENSITIVE_QUESTION_PATTERNS: [RegExp, string][] = [
+  [/salary|compensation|pay (rate|range|expectation)|desired (pay|rate|wage)|hourly rate|wage|expected pay|earn/i, "pay expectations"],
+  [/start date|available to start|availability|notice period|when can you (start|begin)|how soon|begin work|earliest/i, "start date or availability"],
+  [/relocat|move to|willing to commute/i, "relocation"],
+  [/travel/i, "travel"],
+  [/clearance/i, "security clearance"],
+  [/convicted|criminal|felony|misdemeanou?r|background check|drug (test|screen)/i, "criminal history or screening"],
+  [/gender|race|ethnic|hispanic|latino|veteran|disabilit|pronoun|sexual orientation|transgender|age range|date of birth|birth ?date/i, "voluntary self-identification"],
+  [/certify|attest|acknowledge|consent|privacy (policy|notice)|i agree|terms|signature|sign here/i, "a legal attestation"],
+  [/non-?compete|non-?solicit/i, "contractual restrictions"],
+  [/references?\b|referred by|referral/i, "references or referrals"],
+];
+
+export function sensitiveTopic(label: string): string | null {
+  for (const [pattern, topic] of SENSITIVE_QUESTION_PATTERNS) if (pattern.test(label)) return topic;
+  return null;
+}

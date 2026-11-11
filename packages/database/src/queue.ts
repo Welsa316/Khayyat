@@ -125,7 +125,7 @@ export async function claimTask(
             AND t.attempts < t.max_attempts
             AND t.kind = ANY($2::text[])
             AND (t.agent_key IS NULL OR a.enabled)
-            AND (t.agent_key IS NULL OR $5::boolean OR ${EFFECTIVE_MODEL} NOT ILIKE '%fable%')
+            AND (t.agent_key IS NULL OR $5::boolean OR (${EFFECTIVE_MODEL} NOT ILIKE '%fable%' AND COALESCE(a.fallback_model, '') NOT ILIKE '%fable%'))
             AND NOT EXISTS (
               SELECT 1 FROM task_dependencies d JOIN tasks p ON p.id = d.depends_on_task_id
                WHERE d.task_id = t.id AND p.status NOT IN ('succeeded', 'failed', 'cancelled'))

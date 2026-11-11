@@ -137,6 +137,11 @@ describe("deterministic document QA", () => {
     expect(found).toEqual(expect.arrayContaining(["wrong_employer", "sensitive_commitment"]));
   });
 
+  it("blocks a PDF whose text does not match the reviewed content", () => {
+    const text = extracted(resume()).replace("Built a widget tracker for a paying client", "Led a team of eight engineers");
+    expect(blockers(qa({ text }))).toContain("rendered_content");
+  });
+
   it("treats a second page as major and three pages as a blocker", () => {
     expect(qa({ pages: 2 }).find((f) => f.check === "length")!.severity).toBe("major");
     expect(blockers(qa({ pages: 3 }))).toContain("length");
