@@ -3,6 +3,7 @@ import { freshTestDb, insertWorker } from "@ra/database/testing";
 import type { CanonicalPosting, ExecutionReport } from "@ra/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { applyTaskResult } from "./apply-results.js";
+import { computeRunMetrics } from "./metrics.js";
 import { fireDueSchedules } from "./scheduler.js";
 import { syncAgentConfigs } from "./sync-agents.js";
 import { advanceWorkflow, startWorkflowRun } from "./workflow.js";
@@ -150,6 +151,21 @@ describe("daily discovery workflow", () => {
     await advanceWorkflow(db, runId);
     expect((await tasksOf(runId, "recruiter_triage"))[0].status).toBe("cancelled");
     expect((await db.query(`SELECT stage FROM workflow_runs WHERE id = $1`, [runId])).rows[0].stage).not.toBe("triage");
+  });
+
+  it("reports 'in scope' as jobs that passed the pre-screen, matching the Metrics page", async () => {
+    const runId = (await startWorkflowRun(db, { trigger: "manual", idempotencyKey: "run-m" })).workflowRunId!;
+    const sourceId = (await db.query(`SELECT id FROM discovery_sources WHERE board_token = 'fleetio'`)).rows[0].id;
+    await finish("discovery_fetch", () => ({
+      sources: [{ sourceId, status: "ok", postingCount: 3, relevantCount: 3, error: null, seenSourceJobIds: ["1", "2", "3"] }],
+      postings: [
+        { sourceId, posting: posting("1", "Software Engineer I"), prescreen: { categoryKey: "software_engineering", score: 80, passed: true, reasons: [] } },
+        { sourceId, posting: posting("2", "Senior Staff Engineer"), prescreen: { categoryKey: "software_engineering", score: 10, passed: false, reasons: ["seniority"] } },
+        { sourceId, posting: posting("3", "Principal Engineer"), prescreen: { categoryKey: "software_engineering", score: 10, passed: false, reasons: ["seniority"] } },
+      ],
+    }));
+    const { metrics } = await computeRunMetrics(db, runId, "America/Chicago");
+    expect(metrics).toMatchObject({ new_jobs_found: 3, new_jobs_filtered_out: 2, new_jobs_in_scope: 1 });
   });
 
   it("fires a due schedule exactly once, however often the tick runs", async () => {

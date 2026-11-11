@@ -26,8 +26,11 @@ export async function computeRunMetrics(db: Queryable, runId: string, timezone: 
     postings_fetched: sum("postingsFetched"),
     sources_ok: sum("sourcesOk"),
     sources_failed: sum("sourcesFailed"),
-    new_jobs_in_scope: sum("newJobs"),
+    // "In scope" means passed the pre-screen, as on the Metrics page; every new
+    // job matched a category, and the filtered-out ones are inside new_jobs_found.
+    new_jobs_found: sum("newJobs"),
     new_jobs_filtered_out: sum("prescreenRejected"),
+    new_jobs_in_scope: sum("newJobs") - sum("prescreenRejected"),
     triaged: await count(`SELECT count(*)::int AS n FROM job_triage_decisions WHERE task_id IN (${inRunTask})`, [runId]),
     triage_advanced: await count(`SELECT count(*)::int AS n FROM job_triage_decisions WHERE decision = 'advance' AND task_id IN (${inRunTask})`, [runId]),
     evaluated: await count(`SELECT count(*)::int AS n FROM job_evaluations WHERE task_id IN (${inRunTask})`, [runId]),
