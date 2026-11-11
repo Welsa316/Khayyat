@@ -156,6 +156,29 @@ describe("task queue", () => {
     expect((await db.query(`SELECT status, lease_token FROM tasks WHERE id = $1`, [id])).rows[0]).toMatchObject({ status: "queued", lease_token: null });
   });
 
+  it("a released task can be claimed and completed again (regression: duplicate execution key)", async () => {
+    const id = await newTask("discovery_fetch", null);
+    const first = await claimTask(db, claimOpts());
+    await releaseTask(db, id, first!.lease_token);
+    const second = await claimTask(db, claimOpts());
+    expect(second?.id).toBe(id);
+    await completeTask(db, { taskId: id, leaseToken: second!.lease_token, execution, output: {}, apply: async () => undefined });
+    const rows = (await db.query(`SELECT attempt, status FROM task_executions WHERE task_id = $1 ORDER BY started_at`, [id])).rows;
+    expect(rows.map((r) => r.status)).toEqual(["released", "succeeded"]);
+  });
+
+  it("a usage-limited task resumes after the pause without a key collision", async () => {
+    const id = await newTask("recruiter_triage", "recruiter");
+    const first = await claimTask(db, claimOpts());
+    await failTask(db, { taskId: id, leaseToken: first!.lease_token, execution, failureKind: "usage_limited", message: "limit", retryAt: null, limitScope: "all" });
+    await db.query(`UPDATE usage_blocks SET blocked_until = now() - interval '1 second'`);
+    await db.query(`UPDATE tasks SET not_before = now() WHERE id = $1`, [id]);
+    const again = await claimTask(db, claimOpts());
+    expect(again?.id).toBe(id);
+    await completeTask(db, { taskId: id, leaseToken: again!.lease_token, execution, output: {}, apply: async () => undefined });
+    expect((await db.query(`SELECT status FROM tasks WHERE id = $1`, [id])).rows[0].status).toBe("succeeded");
+  });
+
   it("a graceful release returns the task without consuming the attempt", async () => {
     const id = await newTask("discovery_fetch", null);
     const claimed = await claimTask(db, claimOpts());

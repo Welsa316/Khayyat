@@ -143,11 +143,13 @@ export async function claimTask(
     const agent = task.agent_key
       ? (await client.query<{ model: string }>(`SELECT model FROM agent_configs WHERE agent_key = $1`, [task.agent_key])).rows[0]
       : undefined;
-    await client.query(
-      `INSERT INTO task_executions (task_id, attempt, worker_id, executor, agent_key, model_requested, status)
-       VALUES ($1, $2, $3, $4, $5, $6, 'running')`,
+    const execution = await client.query<{ id: string }>(
+      `INSERT INTO task_executions (task_id, attempt, sequence, worker_id, executor, agent_key, model_requested, status)
+       VALUES ($1, $2, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_executions WHERE task_id = $1), $3, $4, $5, $6, 'running')
+       RETURNING id`,
       [task.id, task.attempts, opts.workerId, task.agent_key ? "agent" : "deterministic", task.agent_key, agent?.model ?? null],
     );
+    await client.query(`UPDATE tasks SET lease_execution_id = $2 WHERE id = $1`, [task.id, execution.rows[0]!.id]);
     await audit(client, {
       actorType: "worker",
       actorId: opts.workerId,
@@ -162,8 +164,8 @@ export async function claimTask(
 
 /** Lock the task row and confirm the caller still holds its lease. */
 async function lockLeasedTask(client: DbClient, taskId: string, leaseToken: string) {
-  const { rows } = await client.query<{ id: string; kind: TaskKind; attempts: number; max_attempts: number; agent_key: string | null; workflow_run_id: string; input: unknown }>(
-    `SELECT id, kind, attempts, max_attempts, agent_key, workflow_run_id, input
+  const { rows } = await client.query<{ id: string; kind: TaskKind; attempts: number; max_attempts: number; agent_key: string | null; workflow_run_id: string; input: unknown; lease_execution_id: string | null }>(
+    `SELECT id, kind, attempts, max_attempts, agent_key, workflow_run_id, input, lease_execution_id
        FROM tasks WHERE id = $1 AND status = 'leased' AND lease_token = $2 FOR UPDATE`,
     [taskId, leaseToken],
   );
@@ -184,23 +186,21 @@ export async function extendLease(db: Db, taskId: string, leaseToken: string, le
 
 async function finishExecution(
   client: DbClient,
-  taskId: string,
-  attempt: number,
+  executionId: string | null,
   status: string,
   execution: ExecutionReport,
   errorMessage: string | null,
 ): Promise<string> {
   const { rows } = await client.query<{ id: string }>(
     `UPDATE task_executions
-        SET status = $3, finished_at = $4, duration_ms = $5, models_used = $6, auth_source = $7,
-            session_id = $8, num_turns = $9, input_tokens = $10, output_tokens = $11,
-            cache_read_tokens = $12, cache_creation_tokens = $13, notional_cost_usd = $14,
-            exit_code = $15, result_excerpt = $16, error_message = $17
-      WHERE task_id = $1 AND attempt = $2
+        SET status = $2, finished_at = $3, duration_ms = $4, models_used = $5, auth_source = $6,
+            session_id = $7, num_turns = $8, input_tokens = $9, output_tokens = $10,
+            cache_read_tokens = $11, cache_creation_tokens = $12, notional_cost_usd = $13,
+            exit_code = $14, result_excerpt = $15, error_message = $16
+      WHERE id = $1
       RETURNING id`,
     [
-      taskId,
-      attempt,
+      executionId,
       status,
       execution.finishedAt,
       execution.durationMs,
@@ -218,7 +218,8 @@ async function finishExecution(
       errorMessage,
     ],
   );
-  return rows[0]!.id;
+  if (!rows[0]) throw new Error(`execution row for this lease is missing`);
+  return rows[0].id;
 }
 
 export interface CompletionContext {
@@ -244,11 +245,11 @@ export async function completeTask(
 ): Promise<void> {
   await withTransaction(db, async (client) => {
     const task = await lockLeasedTask(client, args.taskId, args.leaseToken);
-    const executionId = await finishExecution(client, task.id, task.attempts, "succeeded", args.execution, null);
+    const executionId = await finishExecution(client, task.lease_execution_id, "succeeded", args.execution, null);
     const summary = await args.apply({ client, task, executionId });
     await client.query(
       `UPDATE tasks SET status = 'succeeded', output = $2, lease_token = NULL, lease_expires_at = NULL,
-              lease_worker_id = NULL, finished_at = now(), last_error = NULL, last_error_kind = NULL
+              lease_worker_id = NULL, lease_execution_id = NULL, finished_at = now(), last_error = NULL, last_error_kind = NULL
         WHERE id = $1`,
       [task.id, JSON.stringify(summary ?? args.output ?? null)],
     );
@@ -281,7 +282,7 @@ export interface FailOutcome {
 export async function failTask(db: Db, args: { taskId: string } & FailRequest): Promise<FailOutcome> {
   return withTransaction(db, async (client) => {
     const task = await lockLeasedTask(client, args.taskId, args.leaseToken);
-    await finishExecution(client, task.id, task.attempts, EXECUTION_STATUS[args.failureKind], args.execution, args.message.slice(0, 4000));
+    await finishExecution(client, task.lease_execution_id, EXECUTION_STATUS[args.failureKind], args.execution, args.message.slice(0, 4000));
 
     let outcome: FailOutcome;
     if (args.failureKind === "usage_limited" || args.failureKind === "auth_error") {
@@ -298,7 +299,7 @@ export async function failTask(db: Db, args: { taskId: string } & FailRequest): 
       );
       await client.query(
         `UPDATE tasks SET status = 'deferred', attempts = attempts - 1, not_before = $2,
-                lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL,
+                lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL, lease_execution_id = NULL,
                 last_error = $3, last_error_kind = $4
           WHERE id = $1`,
         [task.id, notBefore, args.message.slice(0, 2000), args.failureKind],
@@ -320,14 +321,14 @@ export async function failTask(db: Db, args: { taskId: string } & FailRequest): 
       const notBefore = new Date(Date.now() + backoffSeconds * 1000);
       await client.query(
         `UPDATE tasks SET status = 'queued', not_before = $2, lease_token = NULL, lease_expires_at = NULL,
-                lease_worker_id = NULL, last_error = $3, last_error_kind = $4
+                lease_worker_id = NULL, lease_execution_id = NULL, last_error = $3, last_error_kind = $4
           WHERE id = $1`,
         [task.id, notBefore, args.message.slice(0, 2000), args.failureKind],
       );
       outcome = { status: "queued", notBefore };
     } else {
       await client.query(
-        `UPDATE tasks SET status = 'failed', lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL,
+        `UPDATE tasks SET status = 'failed', lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL, lease_execution_id = NULL,
                 last_error = $2, last_error_kind = $3, finished_at = now()
           WHERE id = $1`,
         [task.id, args.message.slice(0, 2000), args.failureKind],
@@ -361,12 +362,12 @@ export async function releaseTask(db: Db, taskId: string, leaseToken: string): P
     const task = await lockLeasedTask(client, taskId, leaseToken);
     await client.query(
       `UPDATE task_executions SET status = 'released', finished_at = now(), error_message = 'released by worker shutdown'
-        WHERE task_id = $1 AND attempt = $2`,
-      [task.id, task.attempts],
+        WHERE id = $1`,
+      [task.lease_execution_id],
     );
     await client.query(
       `UPDATE tasks SET status = 'queued', attempts = attempts - 1, lease_token = NULL, lease_expires_at = NULL,
-              lease_worker_id = NULL, not_before = now()
+              lease_worker_id = NULL, lease_execution_id = NULL, not_before = now()
         WHERE id = $1`,
       [task.id],
     );
@@ -377,21 +378,25 @@ export async function releaseTask(db: Db, taskId: string, leaseToken: string): P
 async function recoverLeases(db: Db, where: string, params: unknown[], reason: string, actor: string): Promise<number> {
   return withTransaction(db, async (client) => {
     const reasonParam = `$${params.length + 1}`;
-    const { rows } = await client.query<{ id: string; attempts: number; max_attempts: number; kind: string; workflow_run_id: string }>(
-      `UPDATE tasks
-          SET status = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
-              finished_at = CASE WHEN attempts >= max_attempts THEN now() ELSE NULL END,
-              lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL, not_before = now(),
+    const { rows } = await client.query<{ id: string; attempts: number; max_attempts: number; kind: string; workflow_run_id: string; execution_id: string | null }>(
+      `WITH lost AS (
+         SELECT id, lease_execution_id FROM tasks WHERE status = 'leased' AND ${where} FOR UPDATE
+       )
+       UPDATE tasks t
+          SET status = CASE WHEN t.attempts >= t.max_attempts THEN 'failed' ELSE 'queued' END,
+              finished_at = CASE WHEN t.attempts >= t.max_attempts THEN now() ELSE NULL END,
+              lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL, lease_execution_id = NULL, not_before = now(),
               last_error = ${reasonParam}, last_error_kind = 'lease_expired'
-        WHERE status = 'leased' AND ${where}
-        RETURNING id, attempts, max_attempts, kind, workflow_run_id`,
+         FROM lost
+        WHERE t.id = lost.id
+        RETURNING t.id, t.attempts, t.max_attempts, t.kind, t.workflow_run_id, lost.lease_execution_id AS execution_id`,
       [...params, reason],
     );
     for (const task of rows) {
       await client.query(
-        `UPDATE task_executions SET status = 'failed', finished_at = now(), error_message = $3
-          WHERE task_id = $1 AND attempt = $2 AND status = 'running'`,
-        [task.id, task.attempts, reason],
+        `UPDATE task_executions SET status = 'failed', finished_at = now(), error_message = $2
+          WHERE id = $1 AND status = 'running'`,
+        [task.execution_id, reason],
       );
       if (task.attempts >= task.max_attempts) {
         await openHumanAction(client, {
