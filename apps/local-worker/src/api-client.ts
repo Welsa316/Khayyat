@@ -84,6 +84,14 @@ export class ApiClient {
     return Buffer.from(await res.arrayBuffer());
   }
 
+  async pendingNotifications(): Promise<{ id: string; priority: string; title: string; body: string }[]> {
+    return (await this.request<{ items: { id: string; priority: string; title: string; body: string }[] }>("GET", "/api/worker/notifications", undefined, 1)).data?.items ?? [];
+  }
+
+  async notificationDelivered(id: string): Promise<void> {
+    await this.request("POST", `/api/worker/notifications/${id}/delivered`, {}, 1);
+  }
+
   async log(event: string, detail = ""): Promise<void> {
     await this.request("POST", "/api/worker/log", { event, detail }, 2).catch(() => undefined);
   }

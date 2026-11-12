@@ -84,9 +84,11 @@ export interface BrowserPrepOptions {
   files: Map<string, string>;
   headless?: boolean;
   signal?: AbortSignal;
+  /** Runs only when the form is fully prepared with no blocker (the submission lane). */
+  afterFill?: (page: CdpSession) => Promise<unknown>;
 }
 
-export async function prepareInBrowser(input: BrowserTaskInput, opts: BrowserPrepOptions): Promise<BrowserResult> {
+export async function prepareInBrowser(input: BrowserTaskInput, opts: BrowserPrepOptions): Promise<BrowserResult & { afterFillResult?: unknown }> {
   const headless = opts.headless ?? process.env.RA_BROWSER_HEADLESS === "1";
   let chrome: Awaited<ReturnType<typeof launchChrome>>;
   try {
@@ -154,7 +156,9 @@ export async function prepareInBrowser(input: BrowserTaskInput, opts: BrowserPre
       (requiredFields > 0 && requiredSkipped / requiredFields > 0.5
         ? { kind: "unsupported_form" as const, detail: `Could not locate ${requiredSkipped} of ${requiredFields} required fields on this page.` }
         : null);
+    const afterFillResult = !blocker && opts.afterFill ? await opts.afterFill(page) : undefined;
     return {
+      afterFillResult,
       outcome: blocker ? "blocked" : "prepared",
       finalUrl: await finalUrl(),
       filled,

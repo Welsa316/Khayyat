@@ -6,6 +6,8 @@ import { getAgentForTask } from "@ra/agents";
 import { deterministicQa, passesDeterministicGate, renderCoverLetterHtml, renderResumeHtml, RESUME_FIT_LEVELS } from "@ra/document-engine";
 import {
   browserTaskInputSchema,
+  emailSyncTaskInputSchema,
+  submissionTaskInputSchema,
   coverLetterInputSchema,
   preparationTaskHydratedSchema,
   qaTaskInputSchema,
@@ -23,6 +25,8 @@ import {
 } from "@ra/shared";
 import type { ApiClient } from "./api-client.js";
 import { prepareInBrowser } from "./applications/browser-prep.js";
+import { submitInBrowser } from "./applications/submit.js";
+import { syncGmail } from "./email/gmail.js";
 import { buildPlan, inspectForm } from "./applications/form.js";
 import { discoveryTaskInputSchema, runDiscovery } from "./discovery/run-discovery.js";
 import { renderPdf } from "./documents/render-pdf.js";
@@ -182,6 +186,30 @@ export async function runTask(task: ClaimedTask, ctx: HandlerContext): Promise<H
         }
       }
       return { ok: true, execution: r.execution, output: { plan, drafted } };
+    }
+
+    case "browser_submission": {
+      const input = submissionTaskInputSchema.parse(task.input);
+      const dir = path.join(PACKAGE_DIR, input.applicationId);
+      await mkdir(dir, { recursive: true });
+      const files = new Map<string, string>();
+      for (const doc of input.documents) {
+        const file = path.join(dir, doc.fileName);
+        await writeFile(file, await ctx.api.documentPdf(doc.documentId));
+        files.set(doc.documentId, file);
+      }
+      ctx.log(`  submission authorized: ${input.policyReason}`);
+      const result = await submitInBrowser(input, files, ctx.signal);
+      if (result.screenshotPngBase64 && result.screenshotPngBase64.length > 1_500_000) result.screenshotPngBase64 = null;
+      ctx.log(`  submission: ${result.outcome}${result.referenceCode ? ` (reference ${result.referenceCode})` : ""}`);
+      return { ok: true, execution: deterministicExecution(startedAt, `${result.outcome}`), output: result };
+    }
+
+    case "email_sync": {
+      const input = emailSyncTaskInputSchema.parse(task.input);
+      const output = await syncGmail(input.query, input.maxMessages, ctx.signal);
+      ctx.log(`  email: ${output.note}`);
+      return { ok: true, execution: deterministicExecution(startedAt, output.note), output };
     }
 
     case "browser_preparation": {

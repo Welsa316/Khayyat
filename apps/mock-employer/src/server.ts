@@ -20,7 +20,7 @@ export interface MockEmployer {
   url: string;
   port: number;
   submissions: MockSubmission[];
-  setGate(gate: "none" | "captcha" | "login"): void;
+  setGate(gate: Gate): void;
   close(): Promise<void>;
 }
 
@@ -80,7 +80,10 @@ function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function formPage(gate: "none" | "captcha" | "login"): string {
+/** "silent" accepts the form but shows no confirmation (an unverifiable submission). */
+type Gate = "none" | "captcha" | "login" | "silent" | "late_captcha";
+
+function formPage(gate: Gate): string {
   if (gate === "login") {
     return `<!doctype html><html><head><title>Sign in</title></head><body><h1>Sign in to continue your application</h1>
 <form><label for="u">Email</label><input id="u" type="email"><label for="p">Password</label><input id="p" type="password"><button>Sign in</button></form></body></html>`;
@@ -97,7 +100,9 @@ function formPage(gate: "none" | "captcha" | "login"): string {
   const captcha =
     gate === "captcha"
       ? `<div class="g-recaptcha" style="width:304px;height:78px;border:1px solid #ccc"><iframe title="reCAPTCHA" src="about:blank" style="width:300px;height:74px;border:0"></iframe></div>`
-      : "";
+      : gate === "late_captcha"
+        ? `<script>document.addEventListener("input", () => { if (!document.querySelector(".g-recaptcha")) document.getElementById("submit_app").insertAdjacentHTML("beforebegin", '<div class="g-recaptcha"><iframe title="reCAPTCHA" src="about:blank"></iframe></div>'); });</script>`
+        : "";
   return `<!doctype html><html><head><title>${esc(TITLE)} at ${esc(EMPLOYER)}</title>
 <style>body{font-family:system-ui;max-width:720px;margin:24px auto} div{margin:10px 0} label{display:block;font-weight:600} input,select,textarea{width:100%;padding:6px}</style></head>
 <body><h1>${esc(TITLE)}</h1><p>${esc(EMPLOYER)} · Metairie, LA</p>${DESCRIPTION}
@@ -133,7 +138,7 @@ async function body(req: IncomingMessage): Promise<string> {
 }
 
 export async function startMockEmployer(port = 0): Promise<MockEmployer> {
-  let gate: "none" | "captcha" | "login" = "none";
+  let gate: Gate = "none";
   const submissions: MockSubmission[] = [];
   let base = "";
   const server: Server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -154,6 +159,7 @@ export async function startMockEmployer(port = 0): Promise<MockEmployer> {
     if (req.method === "GET" && url.pathname === "/robots.txt") return send(200, "text/plain", "User-agent: *\nAllow: /\n");
     if (req.method === "POST" && url.pathname === `/${TOKEN}/jobs/${JOB_ID}/submit`) {
       submissions.push({ channel: "form", jobId: JOB_ID, receivedAt: new Date().toISOString(), fields: { raw: (await body(req)).slice(0, 2000) } });
+      if (gate === "silent") return send(200, "text/html", "<h1>Mockingbird careers</h1><p>Loading…</p>");
       return send(200, "text/html", "<h1>Thank you for applying</h1><p>Reference: MOCK-FORM</p>");
     }
     // Lane A sandbox: a documented-looking submission API that only exists here.
@@ -166,7 +172,7 @@ export async function startMockEmployer(port = 0): Promise<MockEmployer> {
     }
     if (req.method === "POST" && url.pathname === "/__control/gate") {
       const g = url.searchParams.get("gate");
-      if (g === "none" || g === "captcha" || g === "login") gate = g;
+      if (g === "none" || g === "captcha" || g === "login" || g === "silent" || g === "late_captcha") gate = g;
       return send(200, "application/json", JSON.stringify({ gate }));
     }
     if (req.method === "GET" && url.pathname === "/__control/submissions") return send(200, "application/json", JSON.stringify(submissions));

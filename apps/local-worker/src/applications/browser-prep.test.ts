@@ -9,6 +9,7 @@ import { CHROME_BIN } from "../chrome/cdp.js";
 import { MockAtsSubmissionAdapter } from "./submission.js";
 import { buildPlan, inspectForm } from "./form.js";
 import { prepareInBrowser } from "./browser-prep.js";
+import { submitInBrowser } from "./submit.js";
 
 // Real headless Chrome against the local mock employer: proves the form is
 // filled and the documents attached, that the agency stops before Submit, and
@@ -79,6 +80,48 @@ describe.skipIf(!hasChrome)("browser-assisted preparation (Lane B)", () => {
     expect(result).toMatchObject({ outcome: "blocked", blocker: { kind: "sign_in_required" }, filled: [] });
     mock.setGate("none");
   }, 60_000);
+});
+
+describe.skipIf(!hasChrome)("authorized submission (mock employer only)", () => {
+  const submit = async () => {
+    const input = await plan();
+    return submitInBrowser({ ...input, policyReason: "test fixture" }, new Map([[DOC_ID, resumeFile]]), undefined, true);
+  };
+
+  it("clicks Submit once and captures the confirmation and reference", async () => {
+    mock.setGate("none");
+    const before = mock.submissions.filter((s) => s.channel === "form").length;
+    const result = await submit();
+    expect(result).toMatchObject({ outcome: "clicked_confirmed", referenceCode: "MOCK-FORM", blocker: null, uploaded: 1 });
+    expect(result.confirmationText).toMatch(/Thank you for applying/);
+    expect(mock.submissions.filter((s) => s.channel === "form").length).toBe(before + 1);
+  }, 90_000);
+
+  it("reports a click with no confirmation as unverified, not submitted", async () => {
+    mock.setGate("silent");
+    const result = await submit();
+    expect(result.outcome).toBe("clicked_unverified");
+    expect(result.referenceCode).toBeNull();
+    mock.setGate("none");
+  }, 90_000);
+
+  it("never clicks Submit when a CAPTCHA appears only after filling", async () => {
+    mock.setGate("late_captcha");
+    const before = mock.submissions.length;
+    const result = await submit();
+    expect(result).toMatchObject({ outcome: "blocked_before_submit", blocker: { kind: "captcha" } });
+    expect(mock.submissions.length).toBe(before);
+    mock.setGate("none");
+  }, 90_000);
+
+  it("never clicks Submit behind a CAPTCHA", async () => {
+    mock.setGate("captcha");
+    const before = mock.submissions.length;
+    const result = await submit();
+    expect(result).toMatchObject({ outcome: "blocked_before_submit", blocker: { kind: "captcha" } });
+    expect(mock.submissions.length).toBe(before);
+    mock.setGate("none");
+  }, 90_000);
 });
 
 describe("supported automated flow (Lane A, sandbox only)", () => {
