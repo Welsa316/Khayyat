@@ -184,3 +184,72 @@ import; sensitive questions (worker mapping and server re-check); unverified fac
 blocking claims; per-application isolation; classifier confidence; agent drafts
 never sent; never reopening a submitted role; fact changes invalidating documents;
 rendered text matching content. **19 of 19 failed when removed.**
+
+# Phase 3
+
+Recorded 2026-11-12. Production is at rollout stage **A (shadow)**: no
+application was submitted to a real employer and no email was sent. Every
+agent run used the subscription (`auth: none` in the worker log). Codex could
+not run (same CLI/model problem as Phase 2), so verification is native, with
+every protection mutation-checked.
+
+## Live demonstration (production API, Mac worker, local mock employer)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| Deploy, migrate, restart the worker | **Verified in production** | Migration 005 applied on boot; `/api/autonomy` reports stage A, default policy `review_required`, empty authorization log; worker reinstalled, signed in with the subscription token, health reported (Chrome, Poppler, Claude ready, Gmail not connected) |
+| Scheduled startup | **Verified in production (Phase 2 schedule)** | The 06:00 discovery and 09:00 briefing fired from Railway; the stage-B criterion counts 1 scheduled morning run |
+| Coordinated agents through QA | **Verified in production** | Test application: research (Sonnet), resume (Opus), letter (Sonnet), QA (Opus, passed, no findings), form inspection |
+| Unknown question routed to Walid | **Verified in production** | "Why are you interested in…" refused by the operator agent (no verified fact); salary and gender left as sensitive; a test answer was entered by hand for the mock only |
+| Interrupted submission | **Verified in production** | Mock CAPTCHA on, submission approved: `blocked_before_submit`, CAPTCHA action with resume point `ready_for_submission`, mock received nothing |
+| Resume and live submission with receipt | **Verified in production (mock employer)** | Gate cleared, action resolved, approval again: worker clicked Submit once in a visible Chrome window, `clicked_confirmed`, evidence `ats_reference` MOCK-FORM, status `submitted`, notification delivered as a macOS notification; the mock logged exactly one form |
+| Duplicate protection | **Verified in production and by test** | A second approval returned 409; DB index allows one live submission task |
+| Simulated submission never counted as real | **Verified in production** | Stage-C criteria still "0 verified supervised submissions"; the weekly review counts 0 submissions and 0 interviews this week |
+| Recruiting email classification | **Verified in production (imported test message)** | A test interview invitation: Haiku classified it, the link was corroborated, status `interview_requested`, interview prep package (Sonnet), scheduling action with deadline, urgent notification, reply saved as a **draft** |
+| Gmail monitoring | **Blocked (needs Walid)** | Reader tested against a fake Google server (read-only requests only); production reports "not connected" until `npm run gmail:connect` |
+| Follow-up drafting | **Verified by test only** | No real submission is old enough; tests prove one draft per due date, never sent, none after a rejection |
+| Unverified submission reconciliation | **Verified by test and local dashboard** | Real headless Chrome against a silent mock: `clicked_unverified`; API marks `submission_unverified`, never retries; "not received" and confirmation-email paths tested |
+| Recovery after sleep or restart | **Verified by test; restart observed** | Lapsed leases requeue without spending attempts (capped); a lost submission lease becomes unverified; worker restarts released leases cleanly. A mid-task restart was not exercised in production |
+| Weekly strategy review | **Verified in production** | Performance Analyst (Sonnet) on SQL metrics, 112 jobs discovered, 0 verified submissions, recommendations needing approval labelled |
+| Policy enforcement | **Verified by HTTP tests and on the local dashboard** | Stage A refuses approval with "Rollout stage A (shadow): no real submissions."; stage advance refused without criteria; general settings cannot set the stage. Not exercised against a real production application on purpose |
+| Dashboard | **Verified locally; deployed** | Autonomy, command center, application and reports pages on seeded demo data, 1440 light and 375 dark, 0 overflowing elements on 9 pages, no script errors. The production dashboard was not opened (needs Walid's password) |
+| Usage safeguards | **Verified in production** | Per-agent daily limits in force (e.g. resume 2/8 today); Fable refused unattended; no API key |
+| No unauthorized external actions | **Verified** | 0 real submissions, 0 sent emails; test application withdrawn; mock stopped |
+| Supervised real submission | **Not done (needs Walid's authorization for a specific employer)** | — |
+
+## Defects found by the demonstration (fixed, tested, redeployed)
+
+- A reply deadline written without a year ("Friday Nov 14") was stored as 2001.
+- A linked interview invitation opened a second, redundant review action.
+- The weekly review covered the week before the one just finished, and its
+  submission, QA, reply and action counts included test fixtures.
+- From the dashboard build: the generic action route shadowed Defer; rejecting a
+  submission left its approval open; recording evidence left the reconciliation
+  open; worker health was not exposed.
+- The test-fixture route reused a withdrawn application.
+
+## Automated tests: 174 passing
+
+New in Phase 3: policy engine per stage and policy; append-only authorizations;
+unattended submission blocked by drafted or sensitive answers; one live
+submission per application; confirmed, unverified and blocked outcomes; lease
+loss on a submission; sleep-tolerant lease recovery; confirmation-email
+verification; uncorroborated matches; prompt-injection flags; interview handling;
+follow-up planning; deadlines; weekly window and test exclusion; HTTP routes for
+approval, rollout, policies, settings, defer, reject and evidence; real headless
+Chrome submission (confirmed, silent, CAPTCHA before and after filling); Gmail
+reader against a fake Google server.
+
+### Mutation checks: 29 of 29 failed when the protection was removed
+
+Stage A denial; manual-only; drafted answers; sensitive answers; authorization
+required for unattended policies (SQL); append-only log (SQL); one live
+submission (SQL); click without confirmation; lost submission lease never
+requeued; sleep refund; email corroboration; injection flag; no follow-up after
+rejection; follow-ups never sent; confirmation required in the worker; no click
+behind a late CAPTCHA; refused Gmail grant surfaces; stray approval cleared;
+stage criteria; settings cannot set the stage; unattended never default;
+unattended needs confirmation; defer reachable; reject closes the approval;
+evidence closes reconciliation; year-less deadlines; no duplicate review; weekly
+window; test submissions excluded. One check first stayed green (the CAPTCHA
+test hit the early path); a late-CAPTCHA mock mode was added and it now fails.

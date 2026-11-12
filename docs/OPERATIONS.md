@@ -93,8 +93,10 @@ crash (30 s throttle) and gets 20 s to release its tasks on stop.
 ## What happens when…
 
 - **The Mac sleeps or restarts mid-task.** The lease expires (or the restarted
-  worker hands it back at startup) and the task is requeued; the lost attempt
-  counts. A task that fails on every attempt opens a "Needs you" item.
+  worker hands it back at startup) and the task is requeued without spending an
+  attempt, up to `max_lease_expiries` times. A submission is never requeued: it
+  becomes "submission unverified" for you to reconcile. The worker keeps the Mac
+  awake (`caffeinate`) only while tasks run; a closed lid still sleeps it.
 - **A Claude usage limit is hit.** The task is deferred to the reset time with its
   attempt refunded; that scope (everything, or one model family) pauses; discovery
   keeps running; work resumes automatically.
@@ -117,6 +119,22 @@ crash (30 s throttle) and gets 20 s to release its tasks on stop.
 | Change throughput | Settings → `max_new_applications_per_day`; Team → each agent's daily run limit |
 | Fix a wrong fact | Candidate → Verified facts. Packages citing it go back to generation |
 | Import a recruiter email | Communications → paste it; it is classified and linked; drafts are never sent |
+
+## Autonomy and submission (Phase 3)
+
+| Task | How |
+| --- | --- |
+| See what the agency may do | Autonomy page: rollout stage (A shadow, B supervised, C allowlisted, D routine), each stage's criteria, policies, the authorization log |
+| Advance the rollout | Autonomy → advance, confirm. Refused until the criteria shown are met; stepping back always works |
+| Submit an application (stage B) | Command center or application page → Approve submission (names the employer and role). The worker re-fills the form in a visible Chrome window, clicks Submit once and records the confirmation |
+| An "unverified" submission | Check your email or the employer's portal, then "Confirm it was received" (with the reference) or "It was not received" |
+| Permit unattended submission for a source | Autonomy → policy → "Unattended submission permitted" with the explicit tick (stage C or D only; never the default) |
+| Connect Gmail (read-only) | Create a Google Cloud OAuth client (Desktop app, Gmail API enabled), then on the Mac: `GMAIL_CLIENT_ID=… GMAIL_CLIENT_SECRET=… npm run gmail:connect`. The worker then reads recruiting mail every 30 minutes, 06:00–22:00 |
+| Interviews | An invitation opens a scheduling action with the reply deadline and a prep package on the application page. Nothing is accepted for you |
+| Follow-ups | Drafted after `status_inquiry_after_days`; send them yourself from your mail client |
+| Weekly review | Sunday 18:00; Reports page. Recommendations that change rules are labelled "needs your approval" and are applied only by you |
+| Notifications | macOS notifications from the worker (urgent ones with a sound); history on the Reports page |
+| Wake for the morning run (optional) | `sudo pmset repeat wakeorpoweron MTWRFSU 05:55:00` |
 
 The worker needs Google Chrome and poppler (`brew install poppler`) for PDF
 rendering and checks. For tests and demos, `npm start -w @ra/mock-employer`

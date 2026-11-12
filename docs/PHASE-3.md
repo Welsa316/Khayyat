@@ -102,4 +102,8 @@ times; connecting Gmail; advancing the rollout.
   real site an unrecognized confirmation is reported as unverified, which is
   the safe direction; the confirmation email then verifies it.
 - **No submission has been made to a real employer.** Production is at stage A.
+  The submission lane was demonstrated end to end on the local mock employer
+  through the production API and the Mac worker.
+- **Follow-ups and reconciliation** are proven by tests and on the local
+  dashboard, not yet on a real application.
 - **Past applications are still not imported** into the duplicate guard.

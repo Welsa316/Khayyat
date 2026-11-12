@@ -11,6 +11,7 @@
 | Worker token (256-bit) | Mac Keychain, service `recruitment-agency-worker-token`; only its SHA-256 is in the `workers` table | repo, logs |
 | Claude subscription token (optional, from `claude setup-token`) | Mac Keychain, service `recruitment-agency-claude-oauth-token` | Railway, database |
 | Claude login (if used instead) | Claude Code's own credential store on the Mac | Railway, database |
+| Gmail OAuth client and refresh token (`gmail.readonly` only) | Mac Keychain, service `recruitment-agency-gmail` | Railway, database, logs |
 
 The worker has no database credentials: it talks only to the API over HTTPS with
 its bearer token. Nothing secret is ever sent to the browser; the dashboard only
@@ -84,6 +85,21 @@ independent; the last two are settings only Walid can change.
   such answer a worker sends.
 - Generated PDFs are served only to the signed-in dashboard, and to the worker
   only while it leases that application's browser task.
+
+## Authority (Phase 3)
+
+- Rollout stage, submission policies and per-application approvals change only
+  through Walid's signed-in routes. The worker's token reaches none of them, and
+  no agent output can change them.
+- Every grant, revocation, approval and rejection is written to the
+  `authorizations` table, which a trigger makes append-only.
+- `auto_submit_permitted` cannot be the default, needs an explicit confirmation,
+  and the database refuses it without a recorded authorizer. Unattended
+  submission never sends a drafted or sensitive answer.
+- `gmail:connect` refuses any grant broader than `gmail.readonly`. The reader
+  only issues GET requests, with a query limited to recruiting senders.
+- Email bodies are untrusted data. Text aimed at an AI is flagged as a security
+  concern; nothing in the code acts on message content beyond classification.
 
 ## Discovery compliance
 
