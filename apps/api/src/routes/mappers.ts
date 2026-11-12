@@ -1,4 +1,4 @@
-import { formatSalary } from "@ra/shared";
+import { ACTION_GROUPS, formatSalary } from "@ra/shared";
 import type { ApplicationDto, EvaluationDto, HumanActionDto, JobListItemDto, WorkerStatusDto, WorkflowRunDto } from "@ra/shared/api-types";
 
 export const iso = (d: Date | string | null | undefined): string | null => (d ? new Date(d).toISOString() : null);
@@ -171,6 +171,9 @@ export function toAction(r: any): HumanActionDto {
     resumeInstructions: r.resume_instructions ?? null,
     resumeToStatus: r.resume_to_status ?? null,
     documents: r.documents ?? [],
+    deadlineAt: iso(r.deadline_at),
+    deferredUntil: iso(r.deferred_until),
+    group: Object.entries(ACTION_GROUPS).find(([, kinds]) => (kinds as string[]).includes(r.kind))?.[0] ?? "Other",
   };
 }
 

@@ -56,6 +56,12 @@ export async function startWorkflowRun(
       await audit(client, { actorType: "system", action: "workflow.started", entityType: "workflow_run", entityId: runId, details: { kind, trigger: opts.trigger } });
       return { started: true, workflowRunId: runId };
     }
+    if (kind === "weekly_review") {
+      if (await agentEnabled(client, "performance_analyst")) {
+        await createTask(client, { workflowRunId: runId, kind: "weekly_review", agentKey: "performance_analyst", priority: 10, idempotencyKey: `${runId}:weekly`, input: {} });
+      }
+      return { started: true, workflowRunId: runId };
+    }
     if (kind === "employer_scouting") {
       let created = 0;
       for (const [category, agentKey] of Object.entries(RECRUITER_FOR_CATEGORY)) {

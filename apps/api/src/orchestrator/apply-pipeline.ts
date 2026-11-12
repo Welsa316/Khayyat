@@ -32,6 +32,7 @@ import {
 import { z } from "zod";
 import { snapshotProfileVersion } from "../candidate/facts.js";
 import { contactBlock, loadApplication, loadFacts, loadJobBrief, toQaFacts } from "./document-context.js";
+import { applyAutonomyResult, AUTONOMY_OUTPUT_SCHEMAS, corroborateMatch, handleClassifiedEmail } from "./autonomy.js";
 import { openReadyAction } from "./pipeline.js";
 
 // Result writers for the production line. Like the Phase 1 writers they run
@@ -39,6 +40,7 @@ import { openReadyAction } from "./pipeline.js";
 // back and the attempt is retried.
 
 export const PIPELINE_OUTPUT_SCHEMAS: Partial<Record<TaskKind, z.ZodType>> = {
+  ...AUTONOMY_OUTPUT_SCHEMAS,
   employer_scouting: scoutingTaskOutputSchema,
   employer_research: researchTaskOutputSchema,
   resume_generation: resumeTaskOutputSchema,
@@ -366,10 +368,28 @@ const STATUS_FOR_CLASS: Partial<Record<string, ApplicationStatus>> = {
 async function applyClassification(ctx: CompletionContext, out: z.infer<typeof classificationOutputSchema>) {
   const { communicationId } = z.object({ communicationId: z.string().uuid() }).parse(ctx.task.input);
   const model = await executionModel(ctx);
-  // Only an application from the supplied list may be linked.
-  const app = out.applicationId
+  // Only an application from the supplied list may be linked, and only with
+  // deterministic corroboration (same thread, sender domain or employer name).
+  const proposed = out.applicationId
     ? (await ctx.client.query<{ id: string; status: ApplicationStatus; job_id: string }>(`SELECT id, status, job_id FROM applications WHERE id::text = $1`, [out.applicationId])).rows[0]
     : undefined;
+  const matchMethod = proposed ? await corroborateMatch(ctx.client, communicationId, proposed.id) : null;
+  const app = matchMethod ? proposed : undefined;
+  await ctx.client.query(`UPDATE communications SET match_method = $2 WHERE id = $1`, [communicationId, matchMethod ?? (proposed ? "uncorroborated" : null)]);
+  if (proposed && !matchMethod) {
+    await openHumanAction(ctx.client, {
+      kind: "communication_review",
+      title: "An email could not be matched to an application with confidence",
+      detail: `The classifier suggested an application, but nothing in the message confirms it (no shared thread, sender domain or employer name). ${out.matchReason}`,
+      priority: "normal",
+      dedupeKey: `unmatched:${communicationId}`,
+      requiredAction: "Open the message on the Communications page and link it, or archive it.",
+    });
+  }
+  const verifiedBy = app && out.confidence >= 0.8
+    ? await handleClassifiedEmail(ctx.client, { communicationId, applicationId: app.id, classification: out.classification, extracted: out.extracted })
+    : null;
+  if (verifiedBy) return { classification: out.classification, linked: true, statusApplied: "submitted", via: verifiedBy };
   const suggested = STATUS_FOR_CLASS[out.classification] ?? null;
   await ctx.client.query(
     `UPDATE communications SET classification = $2, classification_confidence = $3, classified_by_model = $4, classified_at = now(),
@@ -474,7 +494,10 @@ export async function applyPipelineResult(ctx: CompletionContext, output: unknow
       return applyClassification(ctx, output as z.infer<typeof classificationOutputSchema>);
     case "employer_scouting":
       return applyScouting(ctx, output as z.infer<typeof scoutingTaskOutputSchema>);
-    default:
-      throw new Error(`No result writer for ${ctx.task.kind}`);
+    default: {
+      const result = await applyAutonomyResult(ctx, output);
+      if (result === undefined) throw new Error(`No result writer for ${ctx.task.kind}`);
+      return result;
+    }
   }
 }

@@ -1,5 +1,5 @@
 import { AGENTS } from "@ra/agents";
-import { audit, FLAG_DEFAULTS, getFlags, getSettings, isValidFlag, resolveHumanAction, SCORE_WEIGHT_KEYS, SETTING_BOUNDS, withTransaction, type Db, type SystemFlags, type SystemSettings } from "@ra/database";
+import { audit, recordAuthorization, FLAG_DEFAULTS, getFlags, getSettings, isValidFlag, resolveHumanAction, SCORE_WEIGHT_KEYS, SETTING_BOUNDS, withTransaction, type Db, type SystemFlags, type SystemSettings } from "@ra/database";
 import type {
   AgentDto,
   DailyReportDto,
@@ -312,7 +312,7 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
   router.get("/human-actions", async (req, res) => {
     const status = z.enum(["open", "resolved", "dismissed", "all"]).default("open").parse(req.query.status);
     const { rows } = await db.query(
-      `${ACTION_SQL} ${status === "all" ? "" : "WHERE h.status = $1"}
+      `${ACTION_SQL} ${status === "all" ? "" : "WHERE h.status = $1"} ${status === "open" && req.query.includeDeferred !== "true" ? "AND (h.deferred_until IS NULL OR h.deferred_until <= now())" : ""}
         ORDER BY CASE h.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, h.created_at DESC LIMIT 200`,
       status === "all" ? [] : [status],
     );
@@ -466,6 +466,10 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
     const flags: Partial<SystemFlags> = {};
     const body: Record<string, number> = {};
     for (const [key, value] of Object.entries(raw)) {
+      if (key === "rollout_stage") {
+        res.status(400).json({ error: "The rollout stage changes only through Autonomy, where each change is authorized and logged." });
+        return;
+      }
       if (key in FLAG_DEFAULTS) {
         if (!isValidFlag(key as keyof SystemFlags, value)) {
           res.status(400).json({ error: `Invalid value for ${key}.` });
@@ -505,6 +509,9 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
       await db.query(`UPDATE system_settings SET value = $2::jsonb WHERE key = $1`, [key, JSON.stringify(value)]);
     }
     await audit(db, { actorType: "user", action: "settings.updated", details: { ...body, ...flags } });
+    if ("allow_fable_unattended" in flags) {
+      await recordAuthorization(db, { action: "allow_fable_unattended", scope: "global", decision: flags.allow_fable_unattended ? "granted" : "revoked", grantedBy: "walid" });
+    }
     res.json({ ok: true });
   });
 

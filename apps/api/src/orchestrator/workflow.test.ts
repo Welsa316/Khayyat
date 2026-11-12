@@ -193,9 +193,11 @@ describe("daily discovery workflow", () => {
 
   it("dispatches each schedule to its own kind of work", async () => {
     await db.query(`UPDATE schedules SET last_fired_for = now() - interval '8 days'`);
-    expect(await fireDueSchedules(db)).toBe(4);
+    expect(await fireDueSchedules(db)).toBe(6);
     const kinds = (await db.query(`SELECT workflow_kind FROM workflow_runs ORDER BY workflow_kind`)).rows.map((r) => r.workflow_kind);
-    expect(kinds).toEqual(["daily_briefing", "daily_discovery", "employer_scouting"]);
+    expect(kinds).toEqual(["daily_briefing", "daily_discovery", "employer_scouting", "weekly_review"]);
+    // The inbox check is a task, not a workflow run.
+    expect((await db.query(`SELECT count(*)::int AS n FROM tasks WHERE kind = 'email_sync'`)).rows[0].n).toBe(1);
     expect((await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE action = 'schedule.reconciled'`)).rows[0].n).toBe(1);
     // Scouting fans out one task per enabled recruiter.
     expect((await db.query(`SELECT count(*)::int AS n FROM tasks WHERE kind = 'employer_scouting'`)).rows[0].n).toBe(4);

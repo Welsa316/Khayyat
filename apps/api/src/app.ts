@@ -10,6 +10,7 @@ import type { Config } from "./config.js";
 import type { Orchestrator } from "./orchestrator/loop.js";
 import { IllegalTransitionError } from "@ra/database";
 import { applicationsRouter } from "./routes/applications.js";
+import { autonomyRouter } from "./routes/autonomy.js";
 import { candidateRouter } from "./routes/candidate.js";
 import { jobsRouter } from "./routes/jobs.js";
 import { operationsRouter } from "./routes/operations.js";
@@ -88,6 +89,7 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
   app.use("/api", user, candidateRouter(db));
   app.use("/api", user, applicationsRouter(db, orchestrator));
   app.use("/api", user, watchlistRouter(db, orchestrator));
+  app.use("/api", user, autonomyRouter(db, orchestrator));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
   });

@@ -1,26 +1,38 @@
-import { z } from "zod";
+import { weeklyReviewInputSchema, weeklyReviewOutputSchema, type WeeklyReviewInput, type WeeklyReviewOutput } from "@ra/shared";
 import { asJsonBlock, UNIVERSAL_FORBIDDEN, type AgentDefinition } from "./types.js";
 
-// Defined and configured, but not yet on a task queue: the Phase 2 briefing
-// covers daily operations, and weekly funnel analysis is a Phase 3 item.
-// Seeded disabled because it has no task kind.
+// The weekly strategy review. Preferred model: Fable, used only once
+// unattended Fable is explicitly allowed (it can bill usage credits otherwise);
+// Sonnet by default. It recommends; it never changes rules, floors, facts or
+// permissions, including the ones that govern itself.
 
-export const performanceAnalyst: AgentDefinition = {
+const SYSTEM_PROMPT = `You are the Chief of Staff's weekly strategy review for Walid Elsayed's recruitment agency. The goal is not more applications: it is more qualified employer responses and interviews, with honest, high-quality applications.
+
+EVIDENCE RULES
+- Use only the supplied metrics and breakdowns. Never invent a figure.
+- Where a group has fewer outcomes than minSampleForRates, report counts only, never a rate, and say the sample is too small.
+- Pending applications are not rejections; do not treat silence as a negative outcome until the data says so.
+
+ANSWER, from the data: which categories and sources produce qualified, actionable roles; which applications get responses; whether resumes need work (QA failure patterns); where browser automation fails; whether Walid's actual qualifications match what is targeted; whether effort is going to low-value roles.
+
+RECOMMENDATIONS: concrete and tied to evidence. Set requiresApproval true for anything that touches salary floors, job categories, candidate facts, submission or communication permissions, or this review's own rules. No enthusiasm, no padding. Hard limits: ${UNIVERSAL_FORBIDDEN.join("; ")}.`;
+
+export const performanceAnalyst: AgentDefinition<WeeklyReviewInput, WeeklyReviewOutput> = {
   key: "performance_analyst",
   group: "intelligence",
-  displayName: "Performance Analyst",
-  description: "Weekly funnel analysis from metric snapshots: where applications are lost, which sources and categories convert. Not scheduled until Phase 3.",
+  displayName: "Performance Analyst (weekly review)",
+  description: "Weekly strategy review from the funnel metrics: what works, what to change, with evidence. Recommends only.",
   phase: 2,
-  taskKind: null,
+  taskKind: "weekly_review",
   model: "sonnet",
   fallbackModel: null,
-  effort: "medium",
+  effort: "high",
   tools: [],
-  permissions: { allowed: ["read metric snapshots supplied in the input"], forbidden: [...UNIVERSAL_FORBIDDEN, "invent metrics"] },
-  limits: { maxConcurrency: 1, timeoutSeconds: 300, maxTurns: 2, dailyRunLimit: 2 },
-  inputSchema: z.object({ snapshots: z.array(z.object({ date: z.string(), metrics: z.record(z.string(), z.number()) })) }),
-  outputSchema: z.object({ bottleneck: z.string(), insights: z.array(z.string()), recommendations: z.array(z.string()) }),
-  systemPrompt: `You analyze Walid's job-search funnel from the supplied metric snapshots only. The historical lesson: discovery was never the bottleneck; prep-to-submission conversion was. Report what the numbers show, prefer ranks over percentages on small bases, and never invent a figure. Hard limits: ${UNIVERSAL_FORBIDDEN.join("; ")}.`,
-  buildUserPrompt: (input) => asJsonBlock(input),
-  evaluationCriteria: ["Every number appears in the input.", "Names one bottleneck."],
+  permissions: { allowed: ["read the supplied weekly metrics"], forbidden: [...UNIVERSAL_FORBIDDEN, "invent metrics", "change settings, facts or permissions"] },
+  limits: { maxConcurrency: 1, timeoutSeconds: 600, maxTurns: 2, dailyRunLimit: 2 },
+  inputSchema: weeklyReviewInputSchema,
+  outputSchema: weeklyReviewOutputSchema,
+  systemPrompt: SYSTEM_PROMPT,
+  buildUserPrompt: (i) => [`WEEK STARTING ${i.weekStart}`, `MINIMUM SAMPLE FOR RATES: ${i.minSampleForRates}`, `METRICS:\n${asJsonBlock(i.metrics)}`, `BREAKDOWNS:\n${asJsonBlock(i.breakdowns)}`, `FAILURES:\n${asJsonBlock(i.failures)}`].join("\n\n"),
+  evaluationCriteria: ["Every number appears in the input.", "No rates on small samples.", "Approval flagged for rule changes."],
 };

@@ -1,6 +1,8 @@
 import { audit, type Db } from "@ra/database";
 import { Cron } from "croner";
 import type { WorkflowKind } from "@ra/shared";
+import { createTask } from "@ra/database";
+import { notify } from "./autonomy.js";
 import { reconcilePipeline } from "./pipeline.js";
 import { startWorkflowRun } from "./workflow.js";
 
@@ -44,11 +46,31 @@ export async function fireDueSchedules(db: Db, now = new Date()): Promise<number
       [schedule.id, due],
     );
     if (!claimed.rows[0]) continue;
+    if (schedule.workflow_kind === "email_sync") {
+      const connected = (await db.query<{ connected: boolean; last_synced_at: Date | null }>(`SELECT connected, last_synced_at FROM email_sync_state WHERE id = 1`)).rows[0];
+      // Until Gmail is connected, try at most once a day so the dashboard shows the state.
+      if (connected?.connected || !connected?.last_synced_at || connected.last_synced_at < new Date(Date.now() - 20 * 3600_000)) {
+        await createTask(db, { workflowRunId: null, kind: "email_sync", agentKey: null, input: {}, idempotencyKey: `email_sync:${due.toISOString()}`, priority: 85 });
+      }
+      fired += 1;
+      continue;
+    }
     if (schedule.workflow_kind === "pipeline_reconciliation") {
       const result = await reconcilePipeline(db);
       await audit(db, { actorType: "system", action: "schedule.reconciled", entityType: "schedule", entityId: schedule.id, details: { ...result } });
       fired += 1;
       continue;
+    }
+    const lateMinutes = Math.round((now.getTime() - due.getTime()) / 60_000);
+    if (schedule.workflow_kind === "daily_discovery" && lateMinutes > 60) {
+      // The Mac (or the API) was down at the scheduled time: say so once.
+      await notify(db, {
+        kind: "system",
+        priority: "high",
+        title: "The morning run started late",
+        body: `Scheduled for ${due.toISOString()}, started ${lateMinutes} minutes late. Pending work resumes automatically.`,
+        dedupeKey: `late:${schedule.key}:${due.toISOString()}`,
+      });
     }
     const result = await startWorkflowRun(db, {
       trigger: "schedule",

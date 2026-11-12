@@ -1,6 +1,8 @@
 import type { TaskKind } from "@ra/shared";
 import { applicationOperator } from "./applications/application-operator.js";
+import { interviewCoach } from "./applications/interview-coach.js";
 import { communicationsClassifier } from "./communications/classifier.js";
+import { followUpWriter } from "./communications/follow-up-writer.js";
 import { applicationWriter } from "./documents/application-writer.js";
 import { documentQaAuditor } from "./documents/qa-auditor.js";
 import { resumeArchitect } from "./documents/resume-architect.js";
@@ -35,6 +37,8 @@ export const AGENTS: AgentDefinition<any, any>[] = [
   documentQaAuditor,
   applicationOperator,
   communicationsClassifier,
+  interviewCoach,
+  followUpWriter,
   performanceAnalyst,
 ];
 
@@ -56,6 +60,9 @@ export const AGENT_FOR_TASK_KIND: Partial<Record<TaskKind, string>> = {
   document_qa: documentQaAuditor.key,
   application_preparation: applicationOperator.key,
   communication_classification: communicationsClassifier.key,
+  interview_prep: interviewCoach.key,
+  follow_up_draft: followUpWriter.key,
+  weekly_review: performanceAnalyst.key,
 };
 
 export function getAgent(key: string): AgentDefinition<any, any> {

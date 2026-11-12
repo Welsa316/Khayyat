@@ -1,4 +1,5 @@
 import { clearExpiredUsageBlocks, recoverExpiredLeases, type Db } from "@ra/database";
+import { notify, planFollowUps, startAuthorizedSubmissions } from "./autonomy.js";
 import { advancePipeline } from "./pipeline.js";
 import { fireDueSchedules } from "./scheduler.js";
 import { advanceAllWorkflows, advanceWorkflow, failStalledWorkflows } from "./workflow.js";
@@ -32,6 +33,10 @@ export function startOrchestrator(db: Db, tickSeconds: number, log: (msg: string
       const pipeline = await advancePipeline(db, timezone);
       if (pipeline.opened || pipeline.advanced) log(`pipeline: opened ${pipeline.opened}, advanced ${pipeline.advanced}`);
       for (const e of pipeline.errors) log(`pipeline: application ${e.applicationId} could not advance: ${e.error}`);
+      const submitted = await startAuthorizedSubmissions(db);
+      if (submitted) log(`started ${submitted} pre-authorized submission(s)`);
+      await planFollowUps(db, timezone);
+      await alertOfflineWorker(db);
       const stalled = await failStalledWorkflows(db);
       if (stalled) log(`stopped ${stalled} stalled run(s)`);
     } catch (err) {
@@ -58,4 +63,23 @@ export function startOrchestrator(db: Db, tickSeconds: number, log: (msg: string
       await current;
     },
   };
+}
+
+/** One alert per day when the Mac worker has been silent for 30 minutes during working hours. */
+async function alertOfflineWorker(db: Db): Promise<void> {
+  const { rows } = await db.query<{ last: Date | null; hour: number; day: string }>(
+    `SELECT max(last_heartbeat_at) AS last, extract(hour FROM now() AT TIME ZONE 'America/Chicago')::int AS hour,
+            to_char(now() AT TIME ZONE 'America/Chicago', 'YYYY-MM-DD') AS day
+       FROM workers WHERE revoked_at IS NULL`,
+  );
+  const r = rows[0];
+  if (!r?.last || r.hour < 6 || r.hour > 22) return;
+  if (Date.now() - new Date(r.last).getTime() < 30 * 60_000) return;
+  await notify(db, {
+    kind: "system",
+    priority: "urgent",
+    title: "The Mac worker is offline",
+    body: `No heartbeat since ${new Date(r.last).toISOString()}. Agent work is paused until it reconnects.`,
+    dedupeKey: `worker_offline:${r.day}`,
+  });
 }

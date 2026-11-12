@@ -51,9 +51,11 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
     const body = heartbeatRequestSchema.parse(req.body);
     await db.query(
       `UPDATE workers SET last_heartbeat_at = now(), hostname = $2, version = $3, claude_cli_version = $4,
-              claude_auth_method = $5, active_task_count = $6, max_concurrency = $7, started_at = $8
+              claude_auth_method = $5, active_task_count = $6, max_concurrency = $7, started_at = $8,
+              health = COALESCE($9, health), last_sleep_detected_at = COALESCE($10, last_sleep_detected_at)
         WHERE id = $1`,
-      [req.worker!.id, body.hostname, body.version, body.claudeCliVersion, body.claudeAuthMethod, body.activeTaskCount, body.maxConcurrency, body.startedAt],
+      [req.worker!.id, body.hostname, body.version, body.claudeCliVersion, body.claudeAuthMethod, body.activeTaskCount, body.maxConcurrency, body.startedAt,
+       body.health ? JSON.stringify(body.health) : null, body.health?.sleepDetectedAt ?? null],
     );
     const settings = await getSettings(db);
     res.json({ serverTime: new Date().toISOString(), leaseSeconds: settings.lease_seconds });
@@ -78,6 +80,9 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
     let input: unknown;
     try {
       input = await hydrateTaskInput(db, task.kind, task.input, timezone);
+      if (task.kind === "weekly_review") {
+        await db.query(`UPDATE tasks SET input = input || jsonb_build_object('snapshot', $2::jsonb) WHERE id = $1`, [task.id, JSON.stringify(input)]);
+      }
       if (task.kind === "daily_report") {
         const snapshot = input as { reportDate: string; metrics: Record<string, number> };
         await db.query(`UPDATE tasks SET input = input || jsonb_build_object('reportSnapshot', $2::jsonb) WHERE id = $1`, [
@@ -218,7 +223,7 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
     const { rows } = await db.query<{ bytes: Buffer }>(
       `SELECT f.bytes FROM document_files f JOIN document_versions v ON v.id = f.document_version_id
         WHERE f.document_version_id = $1 AND f.format = 'pdf' AND v.qa_status = 'passed'
-          AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = v.application_id AND t.kind = 'browser_preparation'
+          AND EXISTS (SELECT 1 FROM tasks t WHERE t.application_id = v.application_id AND t.kind IN ('browser_preparation', 'browser_submission')
                         AND t.status = 'leased' AND t.lease_worker_id = $2)`,
       [id, req.worker!.id],
     );
@@ -227,6 +232,22 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
       return;
     }
     res.type("application/pdf").send(rows[0].bytes);
+  });
+
+  // Notifications the Mac shows (urgent and high now; the daily briefing too).
+  router.get("/notifications", async (_req, res) => {
+    const { rows } = await db.query(
+      `SELECT id, priority, title, body, link FROM notifications
+        WHERE delivered_at IS NULL AND (priority IN ('urgent', 'high') OR kind IN ('briefing', 'weekly_report', 'submission'))
+          AND created_at > now() - interval '2 days'
+        ORDER BY created_at LIMIT 10`,
+    );
+    res.json({ items: rows });
+  });
+
+  router.post("/notifications/:id/delivered", async (req, res) => {
+    await db.query(`UPDATE notifications SET delivered_at = now() WHERE id = $1`, [taskId(req)]);
+    res.json({ ok: true });
   });
 
   router.post("/recover", async (req, res) => {

@@ -167,6 +167,6 @@ export async function hydrateTaskInput(db: Queryable, kind: TaskKind, stored: un
     case "daily_report":
       return hydrateReport(db, stored, timezone);
     default:
-      return hydratePipelineInput(db, kind, stored);
+      return hydratePipelineInput(db, kind, stored, timezone);
   }
 }

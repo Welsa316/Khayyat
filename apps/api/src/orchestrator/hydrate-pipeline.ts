@@ -14,6 +14,7 @@ import {
 } from "@ra/shared";
 import { z } from "zod";
 import { loadPackage, otherEmployers } from "./apply-pipeline.js";
+import { hydrateAutonomyInput } from "./autonomy.js";
 import { loadCategories } from "./context.js";
 import { contactBlock, loadApplication, loadDocumentContext, loadFacts, loadJobBrief, toQaFacts } from "./document-context.js";
 
@@ -200,7 +201,7 @@ async function hydrateClassification(db: Queryable, raw: unknown) {
   });
 }
 
-export async function hydratePipelineInput(db: Queryable, kind: TaskKind, stored: unknown): Promise<unknown> {
+export async function hydratePipelineInput(db: Queryable, kind: TaskKind, stored: unknown, timezone = "America/Chicago"): Promise<unknown> {
   switch (kind) {
     case "employer_scouting":
       return hydrateScouting(db, stored);
@@ -218,7 +219,10 @@ export async function hydratePipelineInput(db: Queryable, kind: TaskKind, stored
       return hydrateBrowser(db, stored);
     case "communication_classification":
       return hydrateClassification(db, stored);
-    default:
-      throw new Error(`No hydration for ${kind}`);
+    default: {
+      const input = await hydrateAutonomyInput(db, kind, stored, timezone);
+      if (input === undefined) throw new Error(`No hydration for ${kind}`);
+      return input;
+    }
   }
 }

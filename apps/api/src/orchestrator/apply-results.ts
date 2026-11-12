@@ -10,6 +10,7 @@ import {
 } from "@ra/shared";
 import { z } from "zod";
 import { applyPipelineResult, PIPELINE_OUTPUT_SCHEMAS } from "./apply-pipeline.js";
+import { notify } from "./autonomy.js";
 import { loadCategories, primaryCandidateId } from "./context.js";
 
 // Writes each task kind's validated output into the domain tables, inside the
@@ -284,6 +285,7 @@ async function applyReport(ctx: CompletionContext, output: z.infer<typeof dailyR
       [metricsInput.reportDate, key, value],
     );
   }
+  await notify(ctx.client, { kind: "briefing", priority: "normal", title: "Morning briefing", body: output.headline, link: "/", dedupeKey: `briefing:${runId}` });
   return { headline: output.headline };
 }
 
