@@ -300,6 +300,22 @@ export async function corroborateMatch(db: Queryable, communicationId: string, a
   return null;
 }
 
+/**
+ * A reply deadline as the email wrote it ("Friday Nov 14", "2026-11-14").
+ * Text without a year takes the year it was received in, or the next one if
+ * that date has already passed; anything unparseable is no deadline at all.
+ */
+export function parseDeadline(text: string | null, receivedAt: Date = new Date()): Date | null {
+  if (!text) return null;
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return null;
+  if (/\b(19|20)\d{2}\b/.test(text)) return parsed;
+  const withYear = new Date(parsed);
+  withYear.setFullYear(receivedAt.getFullYear());
+  if (withYear.getTime() < receivedAt.getTime() - 24 * 3600_000) withYear.setFullYear(receivedAt.getFullYear() + 1);
+  return withYear;
+}
+
 /** Called after a confident, corroborated classification. */
 export async function handleClassifiedEmail(
   client: DbClient,
@@ -331,7 +347,7 @@ export async function handleClassifiedEmail(
       idempotencyKey: `interview_prep:${args.communicationId}`,
       priority: 99,
     });
-    const deadline = args.extracted.deadline ? new Date(args.extracted.deadline) : null;
+    const deadline = parseDeadline(args.extracted.deadline);
     await openHumanAction(client, {
       kind: "interview_scheduling",
       title: `Interview invitation: ${job.title} at ${job.employer}`,
@@ -342,7 +358,7 @@ export async function handleClassifiedEmail(
       jobId: app.job_id,
       requiredAction: "Choose a time and reply to the employer yourself (the draft is on the Communications page).",
     });
-    if (deadline && !Number.isNaN(deadline.getTime())) {
+    if (deadline) {
       await client.query(`UPDATE human_actions SET deadline_at = $2 WHERE dedupe_key = $1 AND status = 'open'`, [`interview:${args.communicationId}`, deadline]);
     }
     await notify(client, { kind: "interview", priority: "urgent", title: `Interview invitation: ${job.employer}`, body: `${job.title}. Reply needed.`, link: `/applications/${args.applicationId}`, dedupeKey: `interview:${args.communicationId}` });

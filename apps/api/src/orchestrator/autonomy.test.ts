@@ -3,7 +3,7 @@ import { freshTestDb, insertApplication, insertJobFixture, insertWorker } from "
 import type { ExecutionReport, FormPlan, TaskKind } from "@ra/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { applyTaskResult, validateTaskOutput } from "./apply-results.js";
-import { planFollowUps, startAuthorizedSubmissions, startSubmission } from "./autonomy.js";
+import { parseDeadline, planFollowUps, startAuthorizedSubmissions, startSubmission } from "./autonomy.js";
 import { syncAgentConfigs } from "./sync-agents.js";
 
 const TZ = "America/Chicago";
@@ -227,6 +227,17 @@ describe("recruiting email", () => {
     expect((await db.query(`SELECT kind, priority, deadline_at IS NOT NULL AS has_deadline FROM human_actions WHERE kind = 'interview_scheduling'`)).rows[0]).toEqual({ kind: "interview_scheduling", priority: "high", has_deadline: true });
     expect((await db.query(`SELECT priority FROM notifications WHERE kind = 'interview'`)).rows[0].priority).toBe("urgent");
     expect((await db.query(`SELECT status FROM communications WHERE in_reply_to_id = $1`, [id])).rows[0].status).toBe("draft");
+    // One action for the invitation, not a second generic review.
+    expect((await db.query(`SELECT count(*)::int AS n FROM human_actions WHERE kind = 'communication_review' AND status = 'open'`)).rows[0].n).toBe(0);
+  });
+
+  it("reads a year-less deadline as the coming date, not 2001", () => {
+    const received = new Date("2026-11-12T08:00:00Z");
+    expect(parseDeadline("Friday Nov 14", received)?.getFullYear()).toBe(2026);
+    expect(parseDeadline("Jan 5", received)?.getFullYear()).toBe(2027);
+    expect(parseDeadline("2026-11-20T17:00:00Z", received)?.toISOString()).toBe("2026-11-20T17:00:00.000Z");
+    expect(parseDeadline("end of the week", received)).toBeNull();
+    expect(parseDeadline(null, received)).toBeNull();
   });
 
   it("flags instructions aimed at the agency and never follows them", async () => {

@@ -421,7 +421,8 @@ async function applyClassification(ctx: CompletionContext, out: z.infer<typeof c
       applicationId: app.id,
       requiredAction: `Read the email and update the application if it is right (suggested: ${suggested.replace(/_/g, " ")}).`,
     });
-  } else if (out.classification === "interview_invitation") {
+  } else if (out.classification === "interview_invitation" && !(app && out.confidence >= 0.8)) {
+    // A linked, confident invitation already has its own scheduling action.
     await openHumanAction(ctx.client, {
       kind: "communication_review",
       title: "Interview invitation received",
