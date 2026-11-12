@@ -153,6 +153,11 @@ export function autonomyRouter(db: Db, orchestrator: Orchestrator): Router {
     await withTransaction(db, async (client) => {
       await recordAuthorization(client, { action: "submit_application", scope: `application:${appId}`, decision: "rejected", grantedBy: "walid", applicationId: appId, details: { note } });
       await client.query(`UPDATE applications SET submission_approved_at = NULL, submission_approved_by = NULL WHERE id = $1`, [appId]);
+      await client.query(
+        `UPDATE human_actions SET status = 'dismissed', resolved_at = now(), resolution_note = $2
+          WHERE application_id = $1 AND kind = 'final_submission_approval' AND status = 'open'`,
+        [appId, note ? `Submission rejected: ${note}` : "Submission rejected"],
+      );
     });
     res.json({ ok: true });
   });

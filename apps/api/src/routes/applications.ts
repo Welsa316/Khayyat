@@ -231,8 +231,9 @@ export function applicationsRouter(db: Db, orchestrator: Orchestrator): Router {
       });
       await client.query(
         `UPDATE human_actions SET status = 'resolved', resolved_at = now(), resolution_note = $2
-          WHERE application_id = $1 AND kind = 'final_submission_approval' AND status = 'open'`,
-        [appId, result === "submitted" ? "Submitted with evidence" : "Submitted; evidence pending"],
+          WHERE application_id = $1 AND status = 'open'
+            AND (kind = 'final_submission_approval' OR (kind = 'submission_verification' AND $3))`,
+        [appId, result === "submitted" ? "Submitted with evidence" : "Submitted; evidence pending", result === "submitted"],
       );
       return result;
     });

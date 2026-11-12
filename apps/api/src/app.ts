@@ -85,11 +85,12 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
   // ---- Dashboard API (session cookie)
   const user = requireUser(config.SESSION_SECRET);
   app.use("/api", user, jobsRouter(db));
+  // Before operations: its generic /human-actions/:id/:verb would shadow /defer.
+  app.use("/api", user, autonomyRouter(db, orchestrator));
   app.use("/api", user, operationsRouter(db, orchestrator, config.APP_TIMEZONE, VERSION));
   app.use("/api", user, candidateRouter(db));
   app.use("/api", user, applicationsRouter(db, orchestrator));
   app.use("/api", user, watchlistRouter(db, orchestrator));
-  app.use("/api", user, autonomyRouter(db, orchestrator));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
   });

@@ -192,6 +192,8 @@ export function toWorker(r: any, offlineAfterSeconds: number): WorkerStatusDto {
     maxConcurrency: r.max_concurrency,
     lastHeartbeatAt: iso(last),
     startedAt: iso(r.started_at),
+    health: r.health ?? null,
+    lastSleepDetectedAt: iso(r.last_sleep_detected_at ?? null),
   };
 }
 

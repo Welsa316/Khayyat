@@ -102,6 +102,32 @@ describe("authority routes", () => {
     expect((await db.query(`SELECT is_test FROM applications WHERE id = $1`, [second.body.applicationId])).rows[0].is_test).toBe(true);
   });
 
+  const openAction = (kind: string) =>
+    db.query(`INSERT INTO human_actions (kind, title, detail, application_id, dedupe_key) VALUES ($1, 'x', 'x', $2, $3) RETURNING id`, [kind, appId, `${kind}:${appId}`]).then((r) => r.rows[0].id as string);
+  const actionStatus = async (id: string) => (await db.query(`SELECT status, deferred_until IS NOT NULL AS deferred FROM human_actions WHERE id = $1`, [id])).rows[0];
+
+  it("defers an open action (not shadowed by the generic resolve route)", async () => {
+    const id = await openAction("interview_scheduling");
+    expect((await call("POST", `/human-actions/${id}/defer`, { hours: 4 })).status).toBe(200);
+    expect(await actionStatus(id)).toEqual({ status: "open", deferred: true });
+  });
+
+  it("closes the approval request when Walid rejects a submission", async () => {
+    const id = await openAction("final_submission_approval");
+    expect((await call("POST", `/applications/${appId}/reject-submission`, { note: "not this one" })).status).toBe(200);
+    expect((await actionStatus(id)).status).toBe("dismissed");
+  });
+
+  it("closes the reconciliation action once a submission is recorded with evidence", async () => {
+    await db.query(`UPDATE applications SET status = 'submitting', submitted_at = now() WHERE id = $1`, [appId]);
+    await db.query(`UPDATE applications SET status = 'submission_unverified' WHERE id = $1`, [appId]);
+    const id = await openAction("submission_verification");
+    const r = await call("POST", `/applications/${appId}/submission`, { evidence: { kind: "confirmation_email", notes: "Email from Acme on Nov 12" } });
+    expect(r.status).toBe(200);
+    expect(await status()).toBe("submitted");
+    expect((await actionStatus(id)).status).toBe("resolved");
+  });
+
   it("refuses every authority route without Walid's session", async () => {
     const res = await fetch(`${base}/api/autonomy/rollout-stage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ stage: "D", confirm: true }) });
     expect(res.status).toBe(401);

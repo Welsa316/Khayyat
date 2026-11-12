@@ -12,6 +12,18 @@ export interface WorkerStatusDto {
   maxConcurrency: number;
   lastHeartbeatAt: string | null;
   startedAt: string | null;
+  /** Reported by the worker each heartbeat (Phase 3); null before the first. */
+  health: {
+    chrome: boolean;
+    poppler: boolean;
+    gmailConnected: boolean;
+    claudeReady: boolean;
+    browserBusy: boolean;
+    currentTasks: string[];
+    lastError: string | null;
+    sleepDetectedAt: string | null;
+  } | null;
+  lastSleepDetectedAt: string | null;
 }
 
 export interface WorkflowRunDto {
