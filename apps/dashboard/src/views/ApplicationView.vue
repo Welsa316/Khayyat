@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ApplicationDetailDto } from "@ra/shared/api-types";
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import ErrorBanner from "../components/ErrorBanner.vue";
 import RoutingPill from "../components/RoutingPill.vue";
@@ -16,9 +16,13 @@ import AppQaReview from "../components/application/AppQaReview.vue";
 import AppResearch from "../components/application/AppResearch.vue";
 import AppSubmission from "../components/application/AppSubmission.vue";
 import AppTasks from "../components/application/AppTasks.vue";
+import ReconcileSubmission from "../components/autonomy/ReconcileSubmission.vue";
+import SubmissionDecision from "../components/autonomy/SubmissionDecision.vue";
 import { api } from "../lib/api";
-import { relative, where } from "../lib/format";
+import { dateTime, relative, where } from "../lib/format";
 import { applicationTone, hostOf, isSafeExternalUrl, statusLabel } from "../lib/pipeline";
+import { interviewPrepMarkdown } from "../lib/autonomy";
+import MarkdownView from "../components/MarkdownView.vue";
 import { useAsync } from "../lib/use-async";
 
 const route = useRoute();
@@ -28,6 +32,18 @@ watch(id, () => reload());
 
 const app = computed(() => data.value?.application ?? null);
 const LANE_LABEL: Record<string, string> = { automated: "Automated lane", browser: "Browser lane", human: "Manual lane" };
+const decided = ref<string | null>(null);
+watch(id, () => (decided.value = null));
+async function onDecided(message: string) {
+  decided.value = message;
+  await reload(true);
+}
+const verificationAction = computed(() => data.value?.openActions.find((a) => a.kind === "submission_verification") ?? null);
+/** Newest interview preparation brief, when the interview-prep agent has written one. */
+const interviewPrep = computed(() => data.value?.documents.filter((d) => d.kind === "interview_prep").sort((a, b) => b.version - a.version)[0] ?? null);
+const interviewPrepMd = computed(() => (interviewPrep.value ? interviewPrepMarkdown(interviewPrep.value.structured) : null));
+// The brief is stored as text only (no PDF/HTML file), so it is rendered here rather than listed with the files.
+const fileDocuments = computed(() => data.value?.documents.filter((d) => d.kind !== "interview_prep") ?? []);
 const showBrowser = computed(() => Boolean(data.value && (data.value.browserResult || data.value.browserPrepApprovedAt || data.value.can.approveBrowserPrep)));
 </script>
 
@@ -81,7 +97,15 @@ const showBrowser = computed(() => Boolean(data.value && (data.value.browserResu
             <RouterLink to="/actions" class="mt-2 inline-block text-[13px] font-medium underline">Resolve in Needs you</RouterLink>
           </article>
         </section>
-        <AppDocuments :documents="data.documents" />
+        <section v-if="interviewPrep" class="card p-5" aria-labelledby="prep-h">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 id="prep-h" class="text-[15px] font-semibold">Interview preparation</h2>
+            <p class="text-[12px] text-ink-3">v<span class="num">{{ interviewPrep.version }}</span> · {{ interviewPrep.modelUsed ?? "model not recorded" }} · {{ dateTime(interviewPrep.createdAt) }}</p>
+          </div>
+          <MarkdownView v-if="interviewPrepMd" class="mt-3" :source="interviewPrepMd" />
+          <p v-else class="mt-2 text-[13px] text-ink-3">The brief exists but its content could not be read.</p>
+        </section>
+        <AppDocuments :documents="fileDocuments" />
         <AppQaReview :reviews="data.qaReviews" />
         <AppFormPlan :application-id="app.id" :plan="data.formPlan" :can-answer="data.can.answerQuestions" @changed="reload(true)" />
         <AppBrowserResult v-if="showBrowser" :result="data.browserResult" :approved-at="data.browserPrepApprovedAt" />
@@ -89,6 +113,17 @@ const showBrowser = computed(() => Boolean(data.value && (data.value.browserResu
         <AppTasks :tasks="data.tasks" />
       </div>
       <aside class="min-w-0 space-y-6">
+        <p v-if="decided" class="rounded-[10px] bg-ok-soft px-4 py-3 text-[13px] leading-relaxed text-ok" role="status">{{ decided }}</p>
+        <section v-if="app.status === 'ready_for_submission'" class="card p-5" aria-labelledby="submit-h">
+          <h2 id="submit-h" class="text-[15px] font-semibold">Submission</h2>
+          <p class="mt-1.5 mb-3 text-[13px] leading-relaxed text-ink-2">Approve to let the agency submit it from the prepared browser, or submit it yourself and record the confirmation below.</p>
+          <SubmissionDecision :application-id="app.id" :employer="app.employer" :job-title="app.jobTitle" stacked @changed="onDecided" />
+        </section>
+        <section v-else-if="app.status === 'submission_unverified'" class="card border-warn/40 p-5" aria-labelledby="reconcile-h">
+          <h2 id="reconcile-h" class="text-[15px] font-semibold">Did it go through?</h2>
+          <p class="mt-1.5 mb-3 text-[13px] leading-relaxed text-ink-2">Submit was recorded but no confirmation was captured. Check your email or the employer's portal.</p>
+          <ReconcileSubmission :application-id="app.id" :action-id="verificationAction?.id ?? null" :employer="app.employer" :job-title="app.jobTitle" stacked @changed="onDecided" />
+        </section>
         <AppControls :application-id="app.id" :can="data.can" @changed="reload(true)" />
         <AppSubmission :application-id="app.id" :evidence="data.evidence" :can-record="data.can.recordSubmission" @changed="reload(true)" />
         <AppHistory :events="data.events" />

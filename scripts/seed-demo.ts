@@ -42,6 +42,7 @@ const STATES: [string, string, number, string][] = [
   ["Demo Freight", "Business Systems Analyst", 74, "failed"],
   ["Demo Engineering", "Web Developer", 87, "submitted"],
   ["Demo Bank", "Technical Support Associate", 72, "interview_requested"],
+  ["Demo Insurance", "Systems Support Analyst", 83, "submission_unverified"],
 ];
 const PATHS: Record<string, string[]> = {
   qualified: [],
@@ -53,9 +54,11 @@ const PATHS: Record<string, string[]> = {
   ready_for_submission: ["researching", "generating_documents", "qa_pending", "documents_ready", "queued_for_application", "preparing_application", "ready_for_submission"],
   failed: ["researching", "failed"],
   submitted: ["researching", "generating_documents", "qa_pending", "documents_ready", "queued_for_application", "preparing_application", "ready_for_submission", "submitting", "submitted"],
+  submission_unverified: ["researching", "generating_documents", "qa_pending", "documents_ready", "queued_for_application", "preparing_application", "ready_for_submission", "submitting", "submission_unverified"],
   interview_requested: ["researching", "generating_documents", "qa_pending", "documents_ready", "queued_for_application", "preparing_application", "ready_for_submission", "submitting", "submitted", "interview_requested"],
 };
 
+const appIds: Record<string, { app: string; job: string; employer: string; title: string }> = {};
 for (const [i, [employer, title, score, state]] of STATES.entries()) {
   const emp = (await db.query(`INSERT INTO employers (name, normalized_name) VALUES ($1, lower($1)) RETURNING id`, [employer])).rows[0].id;
   const job = (
@@ -103,10 +106,12 @@ for (const [i, [employer, title, score, state]] of STATES.entries()) {
       await db.query(`UPDATE applications SET submitted_at = now(), submitted_via = 'manual' WHERE id = $1`, [app]);
       await db.query(`INSERT INTO submission_evidence (application_id, kind, reference_code, notes) VALUES ($1, 'confirmation_email', 'DEMO-REF', 'Demo evidence')`, [app]);
     }
+    if (step === "submission_unverified") await db.query(`UPDATE applications SET submitted_at = now() - interval '5 hours', submitted_via = 'browser_assisted' WHERE id = $1`, [app]);
     await db.query(`UPDATE applications SET status = $2 WHERE id = $1`, [app, step]);
     await db.query(`INSERT INTO application_events (application_id, event_type, to_status, actor) VALUES ($1, 'status_changed', $2, 'pipeline')`, [app, step]);
   }
-  if (["preparing_application", "needs_human_action", "ready_for_submission", "submitted", "interview_requested", "qa_pending"].includes(state)) {
+  appIds[state] = { app, job, employer, title };
+  if (["preparing_application", "needs_human_action", "ready_for_submission", "submitted", "interview_requested", "qa_pending", "submission_unverified"].includes(state)) {
     const doc = (
       await db.query(
         `INSERT INTO document_versions (candidate_id, job_id, application_id, kind, label, version, content_md, content_sha256, origin, producing_agent, model_used, qa_status, page_count, structured_content)
@@ -169,5 +174,79 @@ await db.query(
    VALUES ('email', 'inbound', 'received', 'Interview: Technical Support Associate', 'Demo message: we would like to schedule an interview.', 'recruiting@demobank.example', 'manual_import', 'interview_invitation', 0.92, 'claude-haiku-5-5')`,
 );
 await db.query(`INSERT INTO employer_watchlist (employer_name, normalized_name, careers_url, sector, origin, suggested_by_agent, status, check_note) VALUES ('Demo Regional Hospital', 'demo regional hospital', 'https://example.com/careers', 'healthcare', 'recruiter_suggested', 'recruiter_it_support', 'proposed', 'No public job board could be verified; kept as a proposal for review.')`);
+
+// ---- Phase 3 (autonomy) demo rows
+const unverified = appIds.submission_unverified!;
+await db.query(
+  `INSERT INTO human_actions (kind, title, detail, priority, dedupe_key, job_id, application_id, application_url, required_action)
+   VALUES ('submission_verification', $1, 'Submit was clicked but no confirmation was recognized. The agency will not retry. A confirmation email, when it arrives, verifies it automatically.', 'high', $2, $3, $4, 'https://boards.greenhouse.io/demo-board/jobs/10',
+           'Check your email or the employer''s portal. Record the confirmation, or mark it as not received.')`,
+  [`Check whether this went through: ${unverified.title} at ${unverified.employer}`, `verify_submission:${unverified.app}`, unverified.job, unverified.app],
+);
+const interview = appIds.interview_requested!;
+await db.query(
+  `INSERT INTO human_actions (kind, title, detail, priority, dedupe_key, job_id, application_id, required_action, deadline_at)
+   VALUES ('interview_scheduling', $1, 'Demo: the recruiter offered Tuesday 10:00 or Wednesday 14:00 and asked for a reply by tomorrow.', 'high', 'demo-interview', $2, $3,
+           'Reply to the recruiter with the time that suits you.', now() + interval '18 hours')`,
+  [`Pick an interview time: ${interview.employer}`, interview.job, interview.app],
+);
+await db.query(
+  `INSERT INTO document_versions (candidate_id, job_id, application_id, kind, label, version, content_md, content_sha256, origin, producing_agent, model_used, qa_status, structured_content)
+   VALUES ($1, $2, $3, 'interview_prep', 'interview_prep', 1, 'Demo interview brief', 'demo-prep', 'agent_generated', 'interview_coach', 'claude-sonnet-5-5', 'not_applicable', $4) RETURNING id`,
+  [candidateId, interview.job, interview.app, JSON.stringify({
+    companyOverview: "Demo Bank is a labelled demo employer used to check the dashboard layout.",
+    roleRequirements: ["Troubleshooting desktop and account issues", "Clear written ticket notes"],
+    relevantExperience: [{ point: "Demo: support work for small-business clients", factKeys: [] }],
+    likelyTopics: [{ topic: "Ticket triage", why: "The posting stresses first-response time." }],
+    projectExamples: [{ project: "Demo project", story: "A short demo story about resolving a recurring login issue.", factKeys: [] }],
+    questionsToAsk: ["How is on-call shared across the team?"],
+    logistics: ["Video call, 45 minutes"],
+  })],
+).then(async ({ rows }) => db.query(`UPDATE applications SET interview_prep_document_id = $2 WHERE id = $1`, [interview.app, rows[0].id]));
+const submitted = appIds.submitted!;
+await db.query(
+  `INSERT INTO human_actions (kind, title, detail, priority, dedupe_key, job_id, application_id, required_action, deferred_until)
+   VALUES ('communication_review', $1, 'Demo: a recruiter asked whether you can start in January.', 'normal', 'demo-deferred', $2, $3, 'Decide how to answer the start-date question.', now() + interval '1 day')`,
+  [`Recruiter question: ${submitted.employer}`, submitted.job, submitted.app],
+);
+const draft = (
+  await db.query(
+    `INSERT INTO communications (channel, direction, status, subject, body, source, classification, application_id)
+     VALUES ('email', 'outbound', 'draft', 'Following up on my Web Developer application', 'Demo draft: a short, polite status inquiry. Not sent.', 'agent_draft', 'unclassified', $1) RETURNING id`,
+    [submitted.app],
+  )
+).rows[0].id;
+await db.query(
+  `INSERT INTO follow_ups (application_id, category, due_on, status, communication_id, reason) VALUES ($1, 'status_inquiry', current_date, 'drafted', $2, 'No reply since the verified submission')`,
+  [submitted.app, draft],
+);
+await db.query(
+  `INSERT INTO notifications (kind, priority, title, body, link, dedupe_key) VALUES
+   ('submission', 'high', $1, 'Submit was clicked but no confirmation appeared. Check your email.', $2, 'demo-unverified'),
+   ('interview', 'normal', $3, 'A demo recruiter asked for interview times.', $4, 'demo-interview')`,
+  [`Unconfirmed submission: ${unverified.employer}`, `/applications/${unverified.app}`, `Interview request: ${interview.employer}`, `/applications/${interview.app}`],
+);
+await db.query(
+  `INSERT INTO weekly_reports (week_start, headline, content_md, metrics, recommendations, model_used)
+   VALUES (date_trunc('week', current_date)::date - 1, 'Demo week: preparation is steady, submissions are waiting on approval',
+           $1, $2, $3, 'claude-opus-5-5')`,
+  [
+    "## What happened\nDemo data. Eleven applications moved through preparation; one submission is unconfirmed.\n\n## What to watch\n- The unconfirmed submission needs a check of the inbox.\n- Two packages are ready and waiting for approval.",
+    JSON.stringify({ jobs_discovered: 42, qualified: 11, packages_passed_qa: 6, submissions_verified: 2, submissions_unverified: 1, human_interventions: 5, employer_replies: 1, agent_failures: 0 }),
+    JSON.stringify([
+      { area: "Sources", recommendation: "Keep the demo board at review required for another week.", evidence: "Only 2 verified submissions so far.", requiresApproval: false },
+      { area: "Pay floor", recommendation: "Consider whether the IT support floor is filtering out local roles.", evidence: "Demo: 4 local roles fell below the floor.", requiresApproval: true },
+    ]),
+  ],
+);
+await db.query(`INSERT INTO submission_policies (scope_type, scope_value, policy, note) VALUES ('adapter', 'workday', 'manual_only', 'Demo: Workday forms need an account; submit by hand.')`);
+await db.query(
+  `INSERT INTO authorizations (action, scope, decision, granted_by, details, created_at) VALUES
+   ('submission_policy', 'adapter:workday', 'revoked', 'walid', '{"policy":"manual_only","note":"Demo: Workday forms need an account; submit by hand."}', now() - interval '2 days')`,
+);
+await db.query(
+  `INSERT INTO authorizations (action, scope, decision, granted_by, details, application_id) VALUES ('submit_application', $1, 'rejected', 'walid', '{"note":"Demo: salary question unanswered"}', $2)`,
+  [`application:${appIds.failed!.app}`, appIds.failed!.app],
+);
 console.log(`demo data seeded (worker ${worker})`);
 await db.end();

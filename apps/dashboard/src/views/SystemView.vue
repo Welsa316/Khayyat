@@ -33,6 +33,17 @@ const { data, error, loading, reload } = useAsync(() => api.get<SystemDto>("/sys
               <dd><UiPill :tone="!w.claudeAuthMethod || w.claudeAuthMethod === 'none' ? 'danger' : 'ok'">{{ !w.claudeAuthMethod || w.claudeAuthMethod === "none" ? "not signed in — discovery only" : w.claudeAuthMethod }}</UiPill></dd>
               <dt class="text-ink-3">Load</dt><dd class="num">{{ w.activeTaskCount }} / {{ w.maxConcurrency }}</dd>
               <dt class="text-ink-3">Process start</dt><dd>{{ dateTime(w.startedAt) }}</dd>
+              <template v-if="w.health">
+                <dt class="text-ink-3">Tools</dt>
+                <dd class="flex flex-wrap gap-1.5">
+                  <UiPill :tone="w.health.chrome ? 'ok' : 'danger'">Chrome {{ w.health.chrome ? "found" : "missing" }}</UiPill>
+                  <UiPill :tone="w.health.poppler ? 'ok' : 'danger'">PDF tools {{ w.health.poppler ? "found" : "missing" }}</UiPill>
+                  <UiPill :tone="w.health.gmailConnected ? 'ok' : 'neutral'">Gmail {{ w.health.gmailConnected ? "connected" : "not connected" }}</UiPill>
+                </dd>
+                <dt class="text-ink-3">Working on</dt><dd>{{ w.health.currentTasks.length ? w.health.currentTasks.join(", ").replace(/_/g, " ") : "nothing" }}</dd>
+                <dt class="text-ink-3">Last sleep</dt><dd>{{ w.lastSleepDetectedAt ? relative(w.lastSleepDetectedAt) : "none detected" }}</dd>
+                <template v-if="w.health.lastError"><dt class="text-ink-3">Last error</dt><dd class="break-words text-danger">{{ w.health.lastError }}</dd></template>
+              </template>
             </dl>
           </li>
         </ul>

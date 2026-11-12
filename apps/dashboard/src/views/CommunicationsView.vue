@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CommunicationDto } from "@ra/shared/api-types";
 import { computed, reactive, ref } from "vue";
+import { useRoute } from "vue-router";
 import CommunicationItem from "../components/CommunicationItem.vue";
 import EmptyState from "../components/EmptyState.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
@@ -13,7 +14,9 @@ const { data, error, loading, reload } = useAsync(() => api.get<{ items: Communi
 const action = useAction();
 const importAction = useAction();
 
-const view = ref<"inbox" | "drafts" | "archived">("inbox");
+// ?view=drafts deep-links from follow-ups to the drafts list.
+const route = useRoute();
+const view = ref<"inbox" | "drafts" | "archived">(route.query.view === "drafts" || route.query.view === "archived" ? route.query.view : "inbox");
 const VIEWS = [
   { value: "inbox", label: "Messages" },
   { value: "drafts", label: "Drafts" },

@@ -20,11 +20,13 @@ export const NAV = [
   ] },
   { group: "Configure", items: [
     { name: "profile", label: "Candidate", path: "/profile" },
+    { name: "autonomy", label: "Autonomy", path: "/autonomy" },
     { name: "scheduling", label: "Scheduling", path: "/scheduling" },
     { name: "watchlist", label: "Watchlist", path: "/watchlist" },
     { name: "settings", label: "Settings", path: "/settings" },
   ] },
   { group: "Insight", items: [
+    { name: "reports", label: "Reports", path: "/reports" },
     { name: "metrics", label: "Metrics", path: "/metrics" },
     { name: "system", label: "System", path: "/system" },
   ] },
@@ -51,6 +53,8 @@ export const router = createRouter({
     { path: "/watchlist", name: "watchlist", component: () => import("./views/WatchlistView.vue"), meta: { title: "Watchlist" } },
     { path: "/settings", name: "settings", component: () => import("./views/SettingsView.vue"), meta: { title: "Settings" } },
     { path: "/scheduling", name: "scheduling", component: () => import("./views/SchedulingView.vue"), meta: { title: "Scheduling" } },
+    { path: "/autonomy", name: "autonomy", component: () => import("./views/AutonomyView.vue"), meta: { title: "Autonomy" } },
+    { path: "/reports", name: "reports", component: () => import("./views/ReportsView.vue"), meta: { title: "Reports" } },
     { path: "/metrics", name: "metrics", component: () => import("./views/MetricsView.vue"), meta: { title: "Metrics" } },
     { path: "/system", name: "system", component: () => import("./views/SystemView.vue"), meta: { title: "System" } },
     { path: "/:pathMatch(.*)*", redirect: "/" },

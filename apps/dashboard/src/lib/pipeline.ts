@@ -92,5 +92,5 @@ export function hostOf(url: string): string {
 export const documentPdf = (id: string, download = false) => `/api/documents/${id}/pdf${download ? "?download=1" : ""}`;
 export const documentHtml = (id: string) => `/api/documents/${id}/html`;
 
-export const DOCUMENT_LABEL: Record<string, string> = { resume: "Resume", cover_letter: "Cover letter" };
+export const DOCUMENT_LABEL: Record<string, string> = { resume: "Resume", cover_letter: "Cover letter", interview_prep: "Interview prep" };
 export const docLabel = (kind: string) => DOCUMENT_LABEL[kind] ?? statusLabel(kind);
