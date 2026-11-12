@@ -145,14 +145,15 @@ describe("task queue", () => {
     expect((await db.query(`SELECT count(*)::int AS n FROM human_actions WHERE kind = 'task_failed'`)).rows[0].n).toBe(1);
   });
 
-  it("recovers expired leases (crash/sleep) and counts the lost attempt", async () => {
+  it("recovers expired leases (crash/sleep) without spending an attempt, up to a cap", async () => {
     const id = await newTask("discovery_fetch", null, 0, 2);
+    await db.query(`UPDATE system_settings SET value = '2' WHERE key = 'max_lease_expiries'`);
     await claimTask(db, claimOpts());
     await db.query(`UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, [id]);
     expect(await recoverExpiredLeases(db)).toBe(1);
-    expect((await db.query(`SELECT status, attempts FROM tasks WHERE id = $1`, [id])).rows[0]).toMatchObject({ status: "queued", attempts: 1 });
+    expect((await db.query(`SELECT status, attempts, lease_expiries FROM tasks WHERE id = $1`, [id])).rows[0]).toMatchObject({ status: "queued", attempts: 0, lease_expiries: 1 });
     expect((await db.query(`SELECT status FROM task_executions WHERE task_id = $1 AND attempt = 1`, [id])).rows[0].status).toBe("failed");
-    // Second loss exhausts max_attempts → failed, not an infinite loop.
+    // Reaching the lease-loss cap fails the task: never an infinite loop.
     await claimTask(db, claimOpts());
     await db.query(`UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, [id]);
     await recoverExpiredLeases(db);

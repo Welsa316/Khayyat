@@ -154,6 +154,10 @@ export interface HumanActionDto {
   resumeInstructions: string | null;
   resumeToStatus: string | null;
   documents: { id: string; kind: string; version: number }[];
+  deadlineAt: string | null;
+  deferredUntil: string | null;
+  /** Command-center group: Submission approval, Authentication, CAPTCHA, ... */
+  group: string;
 }
 
 export interface ExecutionDto {

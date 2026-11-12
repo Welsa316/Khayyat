@@ -22,6 +22,10 @@ export interface SystemSettings {
   score_weight_compensation: number;
   score_weight_opportunity_quality: number;
   research_cache_days: number;
+  status_inquiry_after_days: number;
+  max_follow_ups_per_application: number;
+  max_lease_expiries: number;
+  min_sample_for_rates: number;
 }
 
 export const SETTING_BOUNDS: Record<keyof SystemSettings, [number, number]> = {
@@ -46,6 +50,10 @@ export const SETTING_BOUNDS: Record<keyof SystemSettings, [number, number]> = {
   score_weight_compensation: [0, 100],
   score_weight_opportunity_quality: [0, 100],
   research_cache_days: [1, 180],
+  status_inquiry_after_days: [3, 60],
+  max_follow_ups_per_application: [0, 5],
+  max_lease_expiries: [2, 20],
+  min_sample_for_rates: [3, 100],
 };
 
 export const SCORE_WEIGHT_KEYS = [
@@ -61,16 +69,23 @@ export interface SystemFlags {
   browser_prep_requires_approval: boolean;
   allow_fable_unattended: boolean;
   cover_letter_mode: "always" | "when_useful" | "never";
+  /** A shadow · B supervised · C allowlisted · D routine. Changed only by Walid. */
+  rollout_stage: "A" | "B" | "C" | "D";
+  follow_up_mode: "draft_only" | "approval_required" | "preauthorized";
 }
 
 export const FLAG_DEFAULTS: SystemFlags = {
   browser_prep_requires_approval: true,
   allow_fable_unattended: false,
   cover_letter_mode: "when_useful",
+  rollout_stage: "A",
+  follow_up_mode: "approval_required",
 };
 
 export function isValidFlag<K extends keyof SystemFlags>(key: K, value: unknown): value is SystemFlags[K] {
   if (key === "cover_letter_mode") return value === "always" || value === "when_useful" || value === "never";
+  if (key === "rollout_stage") return value === "A" || value === "B" || value === "C" || value === "D";
+  if (key === "follow_up_mode") return value === "draft_only" || value === "approval_required" || value === "preauthorized";
   return typeof value === "boolean";
 }
 

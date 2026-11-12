@@ -76,7 +76,8 @@ export const APPLICATION_TRANSITIONS: Readonly<Record<ApplicationStatus, readonl
   // Clicking Submit is not the same as a confirmed submission.
   submitting: ["submitted", "submission_unverified", "failed", "needs_human_action"],
   submitted: ["employer_responded", "interview_requested", "rejected_by_employer", "offer_received", "withdrawn"],
-  submission_unverified: ["submitted", "withdrawn"],
+  // Back to ready only after Walid confirms nothing was received: never an automatic retry.
+  submission_unverified: ["submitted", "ready_for_submission", "withdrawn"],
   failed: ["qualified", "researching", "generating_documents", "queued_for_application", "preparing_application", "withdrawn"],
   withdrawn: [],
   employer_responded: ["interview_requested", "rejected_by_employer", "offer_received", "withdrawn"],
@@ -122,5 +123,22 @@ export const HUMAN_ACTION_KINDS = [
   "final_submission_approval",
   "document_qa_failed",
   "communication_review",
+  "interview_scheduling",
+  "submission_verification",
+  "follow_up_approval",
+  "security_concern",
+  "system_health",
 ] as const;
+
+/** Command-center groups for the dashboard. */
+export const ACTION_GROUPS: Record<string, HumanActionKind[]> = {
+  "Submission approval": ["final_submission_approval", "submission_verification"],
+  Authentication: ["sign_in_required", "mfa", "account_creation", "auth_required"],
+  CAPTCHA: ["captcha"],
+  "Missing information": ["unknown_question", "sensitive_answer", "verify_information", "legal_attestation", "document_qa_failed"],
+  "Interview scheduling": ["interview_scheduling"],
+  "Recruiter response": ["communication_review", "follow_up_approval"],
+  "Failed automation": ["task_failed", "unsupported_form", "browser_permission", "source_failing", "usage_limit", "system_health", "configuration"],
+  "Security concerns": ["security_concern"],
+};
 export type HumanActionKind = (typeof HUMAN_ACTION_KINDS)[number];

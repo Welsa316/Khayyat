@@ -11,6 +11,11 @@ export const TASK_KINDS = [
   "application_preparation",
   "browser_preparation",
   "communication_classification",
+  "browser_submission",
+  "email_sync",
+  "interview_prep",
+  "follow_up_draft",
+  "weekly_review",
 ] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
@@ -19,7 +24,7 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TERMINAL_TASK_STATUSES: readonly TaskStatus[] = ["succeeded", "failed", "cancelled"];
 
 export const WORKFLOW_STAGES = ["discovery", "triage", "evaluation", "report", "done"] as const;
-export const WORKFLOW_KINDS = ["daily_discovery", "daily_briefing", "employer_scouting"] as const;
+export const WORKFLOW_KINDS = ["daily_discovery", "daily_briefing", "employer_scouting", "weekly_review"] as const;
 export type WorkflowKind = (typeof WORKFLOW_KINDS)[number];
 export type WorkflowStage = (typeof WORKFLOW_STAGES)[number];
 

@@ -397,18 +397,22 @@ export async function releaseTask(db: Db, taskId: string, leaseToken: string): P
 async function recoverLeases(db: Db, where: string, params: unknown[], reason: string, actor: string): Promise<number> {
   return withTransaction(db, async (client) => {
     const reasonParam = `$${params.length + 1}`;
-    const { rows } = await client.query<{ id: string; attempts: number; max_attempts: number; kind: string; workflow_run_id: string; execution_id: string | null }>(
+    const { rows } = await client.query<{ id: string; attempts: number; max_attempts: number; kind: string; workflow_run_id: string | null; application_id: string | null; status: string; execution_id: string | null }>(
       `WITH lost AS (
          SELECT id, lease_execution_id FROM tasks WHERE status = 'leased' AND ${where} FOR UPDATE
        )
+       , cap AS (SELECT COALESCE((SELECT (value)::int FROM system_settings WHERE key = 'max_lease_expiries'), 5) AS n)
        UPDATE tasks t
-          SET status = CASE WHEN t.attempts >= t.max_attempts THEN 'failed' ELSE 'queued' END,
-              finished_at = CASE WHEN t.attempts >= t.max_attempts THEN now() ELSE NULL END,
+          SET status = CASE WHEN t.kind = 'browser_submission' OR t.lease_expiries + 1 >= cap.n THEN 'failed' ELSE 'queued' END,
+              finished_at = CASE WHEN t.kind = 'browser_submission' OR t.lease_expiries + 1 >= cap.n THEN now() ELSE NULL END,
+              -- A lost lease (sleep, crash, restart) is not a failed attempt.
+              attempts = CASE WHEN t.kind = 'browser_submission' THEN t.attempts ELSE GREATEST(t.attempts - 1, 0) END,
+              lease_expiries = t.lease_expiries + 1,
               lease_token = NULL, lease_expires_at = NULL, lease_worker_id = NULL, lease_execution_id = NULL, not_before = now(),
               last_error = ${reasonParam}, last_error_kind = 'lease_expired'
-         FROM lost
+         FROM lost, cap
         WHERE t.id = lost.id
-        RETURNING t.id, t.attempts, t.max_attempts, t.kind, t.workflow_run_id, lost.lease_execution_id AS execution_id`,
+        RETURNING t.id, t.attempts, t.max_attempts, t.kind, t.workflow_run_id, t.application_id, t.status, lost.lease_execution_id AS execution_id`,
       [...params, reason],
     );
     for (const task of rows) {
@@ -417,7 +421,29 @@ async function recoverLeases(db: Db, where: string, params: unknown[], reason: s
           WHERE id = $1 AND status = 'running'`,
         [task.execution_id, reason],
       );
-      if (task.attempts >= task.max_attempts) {
+      if (task.kind === "browser_submission" && task.application_id) {
+        // Never retried: whether Submit was clicked is unknown. Reconcile instead.
+        const app = await client.query<{ status: string }>(`SELECT status FROM applications WHERE id = $1 FOR UPDATE`, [task.application_id]);
+        if (app.rows[0]?.status === "submitting") {
+          await client.query(`UPDATE applications SET status = 'submission_unverified', submitted_at = COALESCE(submitted_at, now()), submitted_via = COALESCE(submitted_via, 'browser_assisted') WHERE id = $1`, [task.application_id]);
+          await client.query(
+            `INSERT INTO application_events (application_id, event_type, from_status, to_status, actor, details) VALUES ($1, 'submission_interrupted', 'submitting', 'submission_unverified', 'system', $2)`,
+            [task.application_id, JSON.stringify({ reason })],
+          );
+        }
+        await openHumanAction(client, {
+          kind: "submission_verification",
+          title: "A submission was interrupted: check whether it went through",
+          detail: "The worker stopped while submitting. It will not retry, because the application may already have been received. Check the employer's confirmation email or portal, then record the result.",
+          priority: "high",
+          dedupeKey: `submission_interrupted:${task.id}`,
+          taskId: task.id,
+          applicationId: task.application_id,
+          requiredAction: "Look for a confirmation email or the employer's application history, then record the submission (with evidence) or mark it not submitted.",
+        });
+        continue;
+      }
+      if (task.status === "failed") {
         await openHumanAction(client, {
           kind: "task_failed",
           title: `${task.kind.replace(/_/g, " ")} failed: worker repeatedly lost the task`,

@@ -11,6 +11,18 @@ export const heartbeatRequestSchema = z.object({
   activeTaskCount: z.number().int().nonnegative(),
   maxConcurrency: z.number().int().min(1).max(8),
   startedAt: z.string(),
+  health: z
+    .object({
+      chrome: z.boolean(),
+      poppler: z.boolean(),
+      gmailConnected: z.boolean(),
+      claudeReady: z.boolean(),
+      browserBusy: z.boolean(),
+      currentTasks: z.array(z.string()),
+      lastError: z.string().nullable(),
+      sleepDetectedAt: z.string().nullable(),
+    })
+    .optional(),
 });
 export type HeartbeatRequest = z.infer<typeof heartbeatRequestSchema>;
 

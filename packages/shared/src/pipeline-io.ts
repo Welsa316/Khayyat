@@ -449,3 +449,109 @@ export function sensitiveTopic(label: string): string | null {
   for (const [pattern, topic] of SENSITIVE_QUESTION_PATTERNS) if (pattern.test(label)) return topic;
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 3: live submission, email sync, interview prep, follow-ups, weekly review
+// ---------------------------------------------------------------------------
+
+/** Submitting: the worker re-fills, clicks Submit once, and reads what came back. */
+export const submissionTaskInputSchema = browserTaskInputSchema.extend({
+  policyReason: z.string(),
+});
+export type SubmissionTaskInput = z.infer<typeof submissionTaskInputSchema>;
+
+export const submissionResultSchema = z.object({
+  // blocked_before_submit: nothing was sent. clicked_*: Submit was clicked.
+  outcome: z.enum(["blocked_before_submit", "clicked_confirmed", "clicked_unverified", "clicked_rejected"]),
+  finalUrl: z.string(),
+  confirmationText: z.string().nullable(),
+  referenceCode: z.string().nullable(),
+  validationErrors: z.array(z.string()),
+  blocker: z.object({ kind: z.enum(BROWSER_BLOCKERS), detail: z.string() }).nullable(),
+  filled: z.number().int(),
+  uploaded: z.number().int(),
+  screenshotPngBase64: z.string().nullable(),
+});
+export type SubmissionResult = z.infer<typeof submissionResultSchema>;
+
+export const emailMessageSchema = z.object({
+  externalId: z.string(),
+  threadId: z.string().nullable(),
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+  subject: z.string().nullable(),
+  body: z.string(),
+  receivedAt: z.string(),
+});
+export type EmailMessage = z.infer<typeof emailMessageSchema>;
+
+export const emailSyncTaskInputSchema = z.object({
+  query: z.string(),
+  maxMessages: z.number().int().min(1).max(100),
+});
+export const emailSyncOutputSchema = z.object({
+  connected: z.boolean(),
+  note: z.string(),
+  messages: z.array(emailMessageSchema),
+});
+export type EmailSyncOutput = z.infer<typeof emailSyncOutputSchema>;
+
+export const interviewPrepInputSchema = z.object({
+  applicationId: z.string().uuid(),
+  job: jobBriefSchema,
+  research: z.object({ summary: z.string(), talkingPoints: z.array(z.string()) }).nullable(),
+  invitation: z.object({ subject: z.string().nullable(), proposedTimes: z.array(z.string()), requestedItems: z.array(z.string()), contactName: z.string().nullable() }),
+  facts: z.array(citableFactSchema),
+  prohibitedClaims: z.array(z.string()),
+});
+export type InterviewPrepInput = z.infer<typeof interviewPrepInputSchema>;
+export const interviewPrepOutputSchema = z.object({
+  companyOverview: z.string(),
+  roleRequirements: z.array(z.string()),
+  relevantExperience: z.array(z.object({ point: z.string(), factKeys })),
+  likelyTopics: z.array(z.object({ topic: z.string(), why: z.string() })),
+  projectExamples: z.array(z.object({ project: z.string(), story: z.string(), factKeys })),
+  questionsToAsk: z.array(z.string()),
+  logistics: z.array(z.string()),
+});
+export type InterviewPrepOutput = z.infer<typeof interviewPrepOutputSchema>;
+
+export const FOLLOW_UP_CATEGORIES = ["status_inquiry", "recruiter_reply", "interview_availability", "information_response", "thank_you", "agreed_date_follow_up"] as const;
+export const followUpInputSchema = z.object({
+  followUpId: z.string().uuid(),
+  category: z.enum(FOLLOW_UP_CATEGORIES),
+  job: jobBriefSchema.pick({ title: true, employer: true }),
+  submittedAt: z.string().nullable(),
+  history: z.array(z.object({ direction: z.string(), at: z.string(), subject: z.string().nullable(), excerpt: z.string() })),
+  facts: z.array(citableFactSchema),
+});
+export type FollowUpInput = z.infer<typeof followUpInputSchema>;
+export const followUpOutputSchema = z.object({
+  subject: z.string(),
+  body: z.string(),
+  factKeys,
+  /** Anything Walid must fill in or decide is a [placeholder]; such a draft is never low-risk. */
+  hasPlaceholders: z.boolean(),
+});
+export type FollowUpOutput = z.infer<typeof followUpOutputSchema>;
+
+export const weeklyReviewInputSchema = z.object({
+  weekStart: z.string(),
+  metrics: z.record(z.string(), z.number()),
+  breakdowns: z.record(z.string(), z.array(z.object({ key: z.string(), counts: z.record(z.string(), z.number()) }))),
+  minSampleForRates: z.number().int(),
+  failures: z.array(z.object({ kind: z.string(), count: z.number().int(), example: z.string() })),
+});
+export type WeeklyReviewInput = z.infer<typeof weeklyReviewInputSchema>;
+export const weeklyReviewOutputSchema = z.object({
+  headline: z.string(),
+  summaryMarkdown: z.string(),
+  recommendations: z.array(z.object({
+    area: z.string(),
+    recommendation: z.string(),
+    evidence: z.string(),
+    // Anything touching pay floors, categories, candidate facts or permissions needs Walid.
+    requiresApproval: z.boolean(),
+  })),
+});
+export type WeeklyReviewOutput = z.infer<typeof weeklyReviewOutputSchema>;
