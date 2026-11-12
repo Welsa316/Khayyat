@@ -493,30 +493,35 @@ async function applyFollowUp(ctx: CompletionContext, out: z.infer<typeof followU
   return { drafted: true };
 }
 
-function weekStart(now: Date, timezone: string): string {
+/** Monday of the week containing `now` (the Sunday-evening run reviews the week ending that day). */
+export function weekStart(now: Date, timezone: string): string {
   const local = new Date(now.toLocaleString("en-US", { timeZone: timezone }));
-  local.setDate(local.getDate() - ((local.getDay() + 6) % 7) - 7); // the last full Monday-to-Sunday week
-  return local.toISOString().slice(0, 10);
+  local.setDate(local.getDate() - ((local.getDay() + 6) % 7));
+  return `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
 }
 
-export async function hydrateWeeklyReview(db: Queryable, timezone: string) {
+// Test fixtures (the local mock employer) never count as real activity.
+const REAL_APP = (col: string) => `NOT EXISTS (SELECT 1 FROM applications x WHERE x.id = ${col} AND x.is_test)`;
+const REAL_JOB = (col: string) => `NOT EXISTS (SELECT 1 FROM jobs x WHERE x.id = ${col} AND x.is_test)`;
+
+export async function hydrateWeeklyReview(db: Queryable, timezone: string, now = new Date()) {
   const settings = await getSettings(db);
-  const start = weekStart(new Date(), timezone);
+  const start = weekStart(now, timezone);
   const n = async (sql: string) => (await db.query<{ n: number }>(sql, [start])).rows[0]?.n ?? 0;
   const window = `>= $1::date AND created_at < $1::date + 7`;
   const metrics: Record<string, number> = {
     jobs_discovered: await n(`SELECT count(*)::int AS n FROM jobs WHERE NOT is_test AND pipeline_status <> 'prescreen_rejected' AND first_seen_at::date >= $1::date AND first_seen_at::date < $1::date + 7`),
-    evaluated: await n(`SELECT count(*)::int AS n FROM job_evaluations WHERE created_at ${window}`),
-    qualified: await n(`SELECT count(*)::int AS n FROM job_evaluations WHERE routing IN ('priority','secondary') AND created_at ${window}`),
+    evaluated: await n(`SELECT count(*)::int AS n FROM job_evaluations WHERE ${REAL_JOB("job_id")} AND created_at ${window}`),
+    qualified: await n(`SELECT count(*)::int AS n FROM job_evaluations WHERE routing IN ('priority','secondary') AND ${REAL_JOB("job_id")} AND created_at ${window}`),
     applications_opened: await n(`SELECT count(*)::int AS n FROM applications WHERE NOT is_test AND created_at ${window}`),
-    packages_passed_qa: await n(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'passed' AND created_at ${window}`),
-    packages_failed_qa: await n(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'failed' AND created_at ${window}`),
-    submissions_verified: await n(`SELECT count(*)::int AS n FROM application_events WHERE to_status = 'submitted' AND created_at ${window}`),
-    submissions_unverified: await n(`SELECT count(*)::int AS n FROM application_events WHERE to_status = 'submission_unverified' AND created_at ${window}`),
-    human_interventions: await n(`SELECT count(*)::int AS n FROM human_actions WHERE created_at ${window}`),
-    employer_replies: await n(`SELECT count(*)::int AS n FROM communications WHERE direction = 'inbound' AND classification IN ('interview_invitation','positive_response','rejection','information_request') AND created_at ${window}`),
-    interviews: await n(`SELECT count(*)::int AS n FROM communications WHERE classification = 'interview_invitation' AND created_at ${window}`),
-    rejections: await n(`SELECT count(*)::int AS n FROM communications WHERE classification = 'rejection' AND created_at ${window}`),
+    packages_passed_qa: await n(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'passed' AND ${REAL_APP("application_id")} AND created_at ${window}`),
+    packages_failed_qa: await n(`SELECT count(*)::int AS n FROM document_qa_reviews WHERE verdict = 'failed' AND ${REAL_APP("application_id")} AND created_at ${window}`),
+    submissions_verified: await n(`SELECT count(*)::int AS n FROM application_events WHERE to_status = 'submitted' AND ${REAL_APP("application_id")} AND created_at ${window}`),
+    submissions_unverified: await n(`SELECT count(*)::int AS n FROM application_events WHERE to_status = 'submission_unverified' AND ${REAL_APP("application_id")} AND created_at ${window}`),
+    human_interventions: await n(`SELECT count(*)::int AS n FROM human_actions WHERE ${REAL_APP("application_id")} AND created_at ${window}`),
+    employer_replies: await n(`SELECT count(*)::int AS n FROM communications WHERE direction = 'inbound' AND classification IN ('interview_invitation','positive_response','rejection','information_request') AND ${REAL_APP("application_id")} AND created_at ${window}`),
+    interviews: await n(`SELECT count(*)::int AS n FROM communications WHERE classification = 'interview_invitation' AND ${REAL_APP("application_id")} AND created_at ${window}`),
+    rejections: await n(`SELECT count(*)::int AS n FROM communications WHERE classification = 'rejection' AND ${REAL_APP("application_id")} AND created_at ${window}`),
     agent_runs: await n(`SELECT count(*)::int AS n FROM task_executions WHERE executor = 'agent' AND started_at >= $1::date AND started_at < $1::date + 7`),
     agent_failures: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed','timed_out','invalid_output') AND started_at >= $1::date AND started_at < $1::date + 7`),
   };
@@ -531,7 +536,7 @@ export async function hydrateWeeklyReview(db: Queryable, timezone: string) {
     by_source: await breakdown(
       `SELECT s.adapter AS key, jsonb_build_object('qualified', count(DISTINCT ev.job_id)) AS counts
          FROM job_evaluations ev JOIN job_postings p ON p.job_id = ev.job_id JOIN discovery_sources s ON s.id = p.source_id
-        WHERE ev.routing IN ('priority','secondary') AND ev.created_at < $1::date + 7 GROUP BY s.adapter`,
+        WHERE ev.routing IN ('priority','secondary') AND ${REAL_JOB("ev.job_id")} AND ev.created_at < $1::date + 7 GROUP BY s.adapter`,
     ),
     by_routing: await breakdown(
       `SELECT routing AS key, jsonb_build_object('applications', count(*), 'submitted', count(*) FILTER (WHERE submitted_at IS NOT NULL)) AS counts

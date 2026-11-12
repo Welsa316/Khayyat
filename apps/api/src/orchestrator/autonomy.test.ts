@@ -3,7 +3,7 @@ import { freshTestDb, insertApplication, insertJobFixture, insertWorker } from "
 import type { ExecutionReport, FormPlan, TaskKind } from "@ra/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { applyTaskResult, validateTaskOutput } from "./apply-results.js";
-import { parseDeadline, planFollowUps, startAuthorizedSubmissions, startSubmission } from "./autonomy.js";
+import { hydrateWeeklyReview, parseDeadline, planFollowUps, startAuthorizedSubmissions, startSubmission, weekStart } from "./autonomy.js";
 import { syncAgentConfigs } from "./sync-agents.js";
 
 const TZ = "America/Chicago";
@@ -270,5 +270,28 @@ describe("follow-ups", () => {
     await submittedLongAgo();
     await db.query(`UPDATE applications SET do_not_contact = true WHERE id = $1`, [appId]);
     expect(await planFollowUps(db, TZ)).toBe(0);
+  });
+});
+
+describe("weekly strategy review", () => {
+  it("reviews the week ending on the Sunday evening it runs", () => {
+    expect(weekStart(new Date("2026-11-16T00:00:00Z"), TZ)).toBe("2026-11-09"); // Sunday 18:00 Chicago
+    expect(weekStart(new Date("2026-11-09T15:00:00Z"), TZ)).toBe("2026-11-09"); // that Monday
+  });
+
+  it("never counts a mock-employer test submission as a real one", async () => {
+    await toReady();
+    await db.query(`INSERT INTO submission_evidence (application_id, kind, reference_code) VALUES ($1, 'ats_reference', 'MOCK-FORM')`, [appId]);
+    await db.query(`UPDATE applications SET status = 'submitting' WHERE id = $1`, [appId]);
+    await db.query(`UPDATE applications SET status = 'submitted', submitted_at = now() WHERE id = $1`, [appId]);
+    await db.query(`INSERT INTO application_events (application_id, event_type, from_status, to_status, actor) VALUES ($1, 'submitted_verified', 'submitting', 'submitted', 'browser')`, [appId]);
+    await db.query(`INSERT INTO human_actions (kind, title, detail, application_id, dedupe_key) VALUES ('submission_verification', 'x', 'x', $1, 'hv')`, [appId]);
+    const real = await hydrateWeeklyReview(db, TZ);
+    expect(real.metrics.submissions_verified).toBe(1);
+    await db.query(`UPDATE applications SET is_test = true WHERE id = $1`, [appId]);
+    await db.query(`UPDATE jobs SET is_test = true WHERE id = $1`, [jobId]);
+    const test = await hydrateWeeklyReview(db, TZ);
+    expect(test.metrics.submissions_verified).toBe(0);
+    expect(test.metrics.human_interventions).toBe(0);
   });
 });
