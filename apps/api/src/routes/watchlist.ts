@@ -183,6 +183,14 @@ export function watchlistRouter(db: Db, orchestrator: Orchestrator): Router {
       )
     ).rows[0]!.id;
     const url = `${baseUrl}/${MOCK_JOB.token}/jobs/${MOCK_JOB.jobId}`;
+    // Each withdrawn fixture run leaves its job behind; the next run gets a fresh one.
+    const base = `test-fixture|${MOCK_JOB.token}|${MOCK_JOB.jobId}`;
+    const generation = (
+      await db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM applications a JOIN jobs j ON j.id = a.job_id WHERE (j.fingerprint = $1 OR j.fingerprint LIKE $1 || '|%') AND a.status = 'withdrawn'`,
+        [base],
+      )
+    ).rows[0]!.n;
     const job = (
       await db.query<{ id: string }>(
         `INSERT INTO jobs (employer_id, fingerprint, title, normalized_title, location_text, workplace_type, remote_scope, employment_type,
@@ -190,7 +198,7 @@ export function watchlistRouter(db: Db, orchestrator: Orchestrator): Router {
          VALUES ($1, $2, $3, lower($3), 'Metairie, LA (Hybrid)', 'hybrid', 'not_remote', 'full_time', 'software_engineering', 'shortlisted',
                  $4, 62000, 72000, 'year', 'USD', $5, true)
          ON CONFLICT (fingerprint) DO UPDATE SET application_url = EXCLUDED.application_url RETURNING id`,
-        [employer, `test-fixture|${MOCK_JOB.token}|${MOCK_JOB.jobId}`, MOCK_JOB.title, MOCK_JOB.description.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), url],
+        [employer, generation ? `${base}|${generation}` : base, MOCK_JOB.title, MOCK_JOB.description.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), url],
       )
     ).rows[0]!.id;
     await db.query(`DELETE FROM job_requirements WHERE job_id = $1`, [job]);
@@ -206,7 +214,7 @@ export function watchlistRouter(db: Db, orchestrator: Orchestrator): Router {
     for (const [i, [kind, text]] of reqs.entries()) {
       await db.query(`INSERT INTO job_requirements (job_id, kind, text, ordinal) VALUES ($1, $2, $3, $4)`, [job, kind, text, i]);
     }
-    const existing = (await db.query<{ id: string }>(`SELECT id FROM applications WHERE job_id = $1`, [job])).rows[0];
+    const existing = (await db.query<{ id: string }>(`SELECT id FROM applications WHERE job_id = $1 AND status <> 'withdrawn'`, [job])).rows[0];
     const appId =
       existing?.id ??
       (

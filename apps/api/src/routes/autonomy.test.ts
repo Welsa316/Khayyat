@@ -89,6 +89,19 @@ describe("authority routes", () => {
     expect(await authorizations()).toEqual([{ action: "submission_policy", decision: "granted" }]);
   });
 
+  it("opens a fresh mock-employer test application once the previous one is withdrawn", async () => {
+    await db.query(`UPDATE candidates SET is_primary = true`);
+    const first = await call("POST", "/test-fixtures/mock-application", {});
+    expect(first).toMatchObject({ status: 201 });
+    expect((await call("POST", "/test-fixtures/mock-application", {})).body.applicationId).toBe(first.body.applicationId);
+    await db.query(`UPDATE applications SET status = 'withdrawn' WHERE id = $1`, [first.body.applicationId]);
+    const second = await call("POST", "/test-fixtures/mock-application", {});
+    expect(second.body.error ?? "").toBe("");
+    expect(second.status).toBe(201);
+    expect(second.body.applicationId).not.toBe(first.body.applicationId);
+    expect((await db.query(`SELECT is_test FROM applications WHERE id = $1`, [second.body.applicationId])).rows[0].is_test).toBe(true);
+  });
+
   it("refuses every authority route without Walid's session", async () => {
     const res = await fetch(`${base}/api/autonomy/rollout-stage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ stage: "D", confirm: true }) });
     expect(res.status).toBe(401);
