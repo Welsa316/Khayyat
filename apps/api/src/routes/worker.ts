@@ -1,7 +1,6 @@
 import {
   audit,
   claimTask,
-  completeTask,
   extendLease,
   failTask,
   getFlags,
@@ -19,12 +18,10 @@ import {
   heartbeatRequestSchema,
   leaseRequestSchema,
   type ClaimedTask,
-  type ExecutionReport,
 } from "@ra/shared";
 import express, { Router, type Request, type Response } from "express";
 import { requireWorker } from "../auth/worker-auth.js";
-import { applyTaskResult, OutputRejectedError, validateTaskOutput } from "../orchestrator/apply-results.js";
-import { hydrateTaskInput } from "../orchestrator/hydrate.js";
+import { completeWithOutput, prepareClaimedInput } from "../executors/service.js";
 import type { Orchestrator } from "../orchestrator/loop.js";
 
 function taskId(req: Request): string {
@@ -77,32 +74,8 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
       res.status(204).end();
       return;
     }
-    let input: unknown;
-    try {
-      input = await hydrateTaskInput(db, task.kind, task.input, timezone);
-      if (task.kind === "weekly_review") {
-        await db.query(`UPDATE tasks SET input = input || jsonb_build_object('snapshot', $2::jsonb) WHERE id = $1`, [task.id, JSON.stringify(input)]);
-      }
-      if (task.kind === "daily_report") {
-        const snapshot = input as { reportDate: string; metrics: Record<string, number> };
-        await db.query(`UPDATE tasks SET input = input || jsonb_build_object('reportSnapshot', $2::jsonb) WHERE id = $1`, [
-          task.id,
-          JSON.stringify({ reportDate: snapshot.reportDate, metrics: snapshot.metrics }),
-        ]);
-      }
-    } catch (err) {
-      // The task cannot even be prepared (missing candidate profile, deleted
-      // jobs): record it as a failed attempt rather than handing out bad input.
-      const now = new Date().toISOString();
-      const execution: ExecutionReport = {
-        executor: task.agent_key ? "agent" : "deterministic", modelRequested: null, modelsUsed: [], authSource: null, sessionId: null,
-        startedAt: now, finishedAt: now, durationMs: 0, numTurns: null, inputTokens: null, outputTokens: null,
-        cacheReadTokens: null, cacheCreationTokens: null, notionalCostUsd: null, exitCode: null, resultExcerpt: null,
-      };
-      await failTask(db, {
-        taskId: task.id, leaseToken: task.lease_token, execution, failureKind: "failed",
-        message: `Could not prepare task input: ${(err as Error).message}`, retryAt: null, limitScope: null,
-      });
+    const input = await prepareClaimedInput(db, task, timezone);
+    if (input === null) {
       res.status(204).end();
       return;
     }
@@ -152,45 +125,23 @@ export function workerRouter(db: Db, orchestrator: Orchestrator, timezone: strin
   router.post("/tasks/:id/complete", async (req, res) => {
     const body = completeRequestSchema.parse(req.body);
     const id = taskId(req);
-    const kindRow = (await db.query<{ kind: ClaimedTask["kind"]; workflow_run_id: string; agent_key: string | null }>(
-      `SELECT kind, workflow_run_id, agent_key FROM tasks WHERE id = $1`,
-      [id],
-    )).rows[0];
-    if (!kindRow) {
+    let result: Awaited<ReturnType<typeof completeWithOutput>>;
+    try {
+      result = await completeWithOutput(db, { taskId: id, leaseToken: body.leaseToken, execution: body.execution, output: body.output });
+    } catch (err) {
+      if (sendLeaseLost(res, err)) return;
+      throw err;
+    }
+    if (!result) {
       res.status(404).json({ error: "Task not found." });
       return;
     }
-    try {
-      const output = validateTaskOutput(kindRow.kind, body.output);
-      await completeTask(db, {
-        taskId: id,
-        leaseToken: body.leaseToken,
-        execution: body.execution,
-        output,
-        apply: (ctx) => applyTaskResult(ctx, output),
-      });
-      if (kindRow.agent_key) {
-        // A successful agent run proves Claude authentication works again.
-        await db.query(
-          `UPDATE human_actions SET status = 'resolved', resolved_at = now(), resolution_note = 'An agent run succeeded; authentication works.'
-            WHERE status = 'open' AND kind = 'auth_required'`,
-        );
-      }
-      res.json({ ok: true });
-    } catch (err) {
-      if (sendLeaseLost(res, err)) return;
-      if (err instanceof OutputRejectedError) {
-        const outcome = await failTask(db, {
-          taskId: id, leaseToken: body.leaseToken, execution: body.execution, failureKind: "invalid_output",
-          message: err.message, retryAt: null, limitScope: null,
-        });
-        res.status(422).json({ error: err.message, outcome });
-        return;
-      }
-      throw err;
-    } finally {
-      orchestrator.nudge(kindRow.workflow_run_id);
+    orchestrator.nudge(result.workflowRunId);
+    if (!result.ok) {
+      res.status(422).json({ error: result.error, outcome: result.outcome });
+      return;
     }
+    res.json({ ok: true });
   });
 
   router.post("/tasks/:id/fail", async (req, res) => {

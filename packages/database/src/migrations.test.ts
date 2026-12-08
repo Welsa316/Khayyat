@@ -49,7 +49,7 @@ describe("migration 006 (reliability)", () => {
     await exec(model, "failed", "CLI exited with code 1", "agent");
 
     const applied = await runMigrations(db, ALL);
-    expect(applied.applied).toEqual(["006_reliability.sql"]);
+    expect(applied.applied[0]).toBe("006_reliability.sql");
 
     const rows = (await db.query(
       `SELECT t.idempotency_key AS k, e.status, e.failure_class, e.error_message IS NOT NULL AS kept FROM task_executions e JOIN tasks t ON t.id = e.task_id ORDER BY 1`,

@@ -128,6 +128,7 @@ export const HUMAN_ACTION_KINDS = [
   "follow_up_approval",
   "security_concern",
   "system_health",
+  "agent_proposal",
 ] as const;
 
 /** Command-center groups for the dashboard. */
@@ -140,5 +141,6 @@ export const ACTION_GROUPS: Record<string, HumanActionKind[]> = {
   "Recruiter response": ["communication_review", "follow_up_approval"],
   "Failed automation": ["task_failed", "unsupported_form", "browser_permission", "source_failing", "usage_limit", "system_health", "configuration"],
   "Security concerns": ["security_concern"],
+  "Agent proposals": ["agent_proposal"],
 };
 export type HumanActionKind = (typeof HUMAN_ACTION_KINDS)[number];

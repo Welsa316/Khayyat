@@ -74,6 +74,8 @@ export interface SystemFlags {
   /** A shadow · B supervised · C allowlisted · D routine. Changed only by Walid. */
   rollout_stage: "A" | "B" | "C" | "D";
   follow_up_mode: "draft_only" | "approval_required" | "preauthorized";
+  /** Accept remote MCP connections from external agents. Changed only by Walid. */
+  mcp_enabled: boolean;
 }
 
 export const FLAG_DEFAULTS: SystemFlags = {
@@ -82,6 +84,7 @@ export const FLAG_DEFAULTS: SystemFlags = {
   cover_letter_mode: "when_useful",
   rollout_stage: "A",
   follow_up_mode: "approval_required",
+  mcp_enabled: false,
 };
 
 export function isValidFlag<K extends keyof SystemFlags>(key: K, value: unknown): value is SystemFlags[K] {

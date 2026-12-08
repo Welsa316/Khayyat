@@ -111,6 +111,9 @@ export async function claimTask(
     timezone: string;
     /** Unattended Fable can bill usage credits without asking; off unless Walid enables it. */
     allowFable?: boolean;
+    /** Who runs it: the local Claude Code worker (default) or an external MCP client. */
+    executorType?: "claude_code_worker" | "mcp_client";
+    provider?: string | null;
   },
 ): Promise<ClaimedRow | null> {
   return withTransaction(db, async (client) => {
@@ -169,10 +172,11 @@ export async function claimTask(
       : undefined;
     task.model = task.agent_key ? (task.model ?? agent?.model ?? null) : null;
     const execution = await client.query<{ id: string }>(
-      `INSERT INTO task_executions (task_id, attempt, sequence, worker_id, executor, agent_key, model_requested, status)
-       VALUES ($1, $2, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_executions WHERE task_id = $1), $3, $4, $5, $6, 'running')
+      `INSERT INTO task_executions (task_id, attempt, sequence, worker_id, executor, agent_key, model_requested, status, executor_type, provider)
+       VALUES ($1, $2, (SELECT COALESCE(MAX(sequence), 0) + 1 FROM task_executions WHERE task_id = $1), $3, $4, $5, $6, 'running', $7, $8)
        RETURNING id`,
-      [task.id, task.attempts, opts.workerId, task.agent_key ? "agent" : "deterministic", task.agent_key, task.model],
+      [task.id, task.attempts, opts.workerId, task.agent_key ? "agent" : "deterministic", task.agent_key, task.model,
+       opts.executorType ?? "claude_code_worker", opts.provider ?? null],
     );
     await client.query(`UPDATE tasks SET lease_execution_id = $2 WHERE id = $1`, [task.id, execution.rows[0]!.id]);
     await audit(client, {
@@ -181,7 +185,7 @@ export async function claimTask(
       action: "task.claimed",
       entityType: "task",
       entityId: task.id,
-      details: { kind: task.kind, attempt: task.attempts, agent: task.agent_key },
+      details: { kind: task.kind, attempt: task.attempts, agent: task.agent_key, executor: opts.executorType ?? "claude_code_worker", provider: opts.provider ?? null },
     });
     return task;
   });

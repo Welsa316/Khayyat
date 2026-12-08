@@ -31,7 +31,7 @@ export function requireWorker(db: Db) {
       return;
     }
     const { rows } = await db.query<WorkerIdentity>(
-      `SELECT id, name FROM workers WHERE token_hash = $1 AND revoked_at IS NULL`,
+      `SELECT id, name FROM workers WHERE token_hash = $1 AND revoked_at IS NULL AND executor_type = 'claude_code_worker'`,
       [hashWorkerToken(token)],
     );
     if (!rows[0]) {
