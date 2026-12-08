@@ -241,6 +241,7 @@ export class Worker {
           message: `Worker error: ${(err as Error).message}`.slice(0, 2000),
           retryAt: null,
           limitScope: null,
+          failureClass: "infrastructure",
         })
         .catch((e) => log(`could not report failure for ${task.taskId}`, e));
     } finally {

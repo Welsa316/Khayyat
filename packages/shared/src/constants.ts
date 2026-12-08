@@ -78,6 +78,26 @@ export type Tier = (typeof TIERS)[number];
 export const FAILURE_KINDS = ["failed", "timed_out", "invalid_output", "usage_limited", "auth_error"] as const;
 export type FailureKind = (typeof FAILURE_KINDS)[number];
 
+/**
+ * Why an attempt ended, which decides how it is retried and counted:
+ * infrastructure (sleep, restart, lost lease), subscription (usage limit,
+ * authentication), model (the model run failed or timed out), validation
+ * (output failed the schema or the API's checks), task (the work itself
+ * could not be done).
+ */
+export const FAILURE_CLASSES = ["infrastructure", "subscription", "model", "validation", "task"] as const;
+export type FailureClass = (typeof FAILURE_CLASSES)[number];
+
+/** The class implied by a failure report when the reporter did not name one. */
+export function classifyFailure(kind: FailureKind, executor: "agent" | "deterministic", message: string): FailureClass {
+  if (kind === "usage_limited" || kind === "auth_error") return "subscription";
+  if (kind === "invalid_output") return "validation";
+  if (kind === "timed_out") return "model";
+  if (message.startsWith("Worker error:")) return "infrastructure";
+  if (message.startsWith("Could not prepare task input:") || message.startsWith("Refused:")) return "task";
+  return executor === "agent" ? "model" : "task";
+}
+
 /** Model families used to scope usage-limit pauses. */
 export function modelFamily(model: string): string {
   const m = model.toLowerCase();

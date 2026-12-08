@@ -138,6 +138,7 @@ export async function computeBriefingMetrics(db: Queryable, briefingRunId: strin
     ),
     applications_submitted_total: await count(`SELECT count(*)::int AS n FROM applications WHERE submitted_at IS NOT NULL AND NOT is_test`),
     agent_failures_24h: await count(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed', 'timed_out', 'invalid_output') AND started_at > ${since}`),
+    runs_interrupted_24h: await count(`SELECT count(*)::int AS n FROM task_executions WHERE status = 'interrupted' AND started_at > ${since}`),
     employer_responses_24h: await count(
       `SELECT count(*)::int AS n FROM communications WHERE direction = 'inbound' AND classification IN ('interview_invitation','positive_response','rejection','information_request') AND created_at > ${since}`,
     ),

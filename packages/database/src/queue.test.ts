@@ -152,7 +152,7 @@ describe("task queue", () => {
     await db.query(`UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, [id]);
     expect(await recoverExpiredLeases(db)).toBe(1);
     expect((await db.query(`SELECT status, attempts, lease_expiries FROM tasks WHERE id = $1`, [id])).rows[0]).toMatchObject({ status: "queued", attempts: 0, lease_expiries: 1 });
-    expect((await db.query(`SELECT status FROM task_executions WHERE task_id = $1 AND attempt = 1`, [id])).rows[0].status).toBe("failed");
+    expect((await db.query(`SELECT status, failure_class FROM task_executions WHERE task_id = $1 AND attempt = 1`, [id])).rows[0]).toEqual({ status: "interrupted", failure_class: "infrastructure" });
     // Reaching the lease-loss cap fails the task: never an infinite loop.
     await claimTask(db, claimOpts());
     await db.query(`UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, [id]);
@@ -196,5 +196,112 @@ describe("task queue", () => {
     await releaseTask(db, id, claimed!.lease_token);
     expect((await db.query(`SELECT status, attempts FROM tasks WHERE id = $1`, [id])).rows[0]).toMatchObject({ status: "queued", attempts: 0 });
     expect((await db.query(`SELECT status FROM task_executions WHERE task_id = $1`, [id])).rows[0].status).toBe("released");
+  });
+});
+
+describe("reliability: interruptions, failure classes and retry bounds", () => {
+  const expire = (id: string) => db.query(`UPDATE tasks SET lease_expires_at = now() - interval '1 second', not_before = now() WHERE id = $1`, [id]);
+  const ready = (id: string) => db.query(`UPDATE tasks SET not_before = now() WHERE id = $1`, [id]);
+
+  it("a run lost to sleep does not use up the agent's daily run limit (regression)", async () => {
+    await db.query(`UPDATE agent_configs SET daily_run_limit = 1`);
+    const id = await newTask("recruiter_triage", "recruiter");
+    await claimTask(db, claimOpts());
+    await expire(id);
+    expect(await recoverExpiredLeases(db)).toBe(1);
+    await ready(id);
+    const again = await claimTask(db, claimOpts());
+    expect(again?.id).toBe(id); // before the fix: null, the interrupted run had spent the only run of the day
+    await completeTask(db, { taskId: id, leaseToken: again!.lease_token, execution, output: {}, apply: async () => undefined });
+    expect((await db.query(`SELECT status FROM tasks WHERE id = $1`, [id])).rows[0].status).toBe("succeeded");
+  });
+
+  it("interruptions are not counted as agent failures", async () => {
+    const id = await newTask("recruiter_triage", "recruiter");
+    await claimTask(db, claimOpts());
+    await expire(id);
+    await recoverExpiredLeases(db);
+    const failures = (await db.query(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed', 'timed_out', 'invalid_output')`)).rows[0].n;
+    const interrupted = (await db.query(`SELECT count(*)::int AS n FROM task_executions WHERE status = 'interrupted'`)).rows[0].n;
+    expect({ failures, interrupted }).toEqual({ failures: 0, interrupted: 1 });
+  });
+
+  it("backs off after repeated interruptions instead of reclaiming at once", async () => {
+    const id = await newTask("discovery_fetch", null);
+    await claimTask(db, claimOpts());
+    await expire(id);
+    await recoverExpiredLeases(db); // first loss: retry immediately
+    expect(await claimTask(db, claimOpts())).not.toBeNull();
+    await expire(id);
+    await recoverExpiredLeases(db); // second loss: wait
+    expect(await claimTask(db, claimOpts())).toBeNull();
+    const wait = (await db.query(`SELECT extract(epoch FROM not_before - now())::int AS s FROM tasks WHERE id = $1`, [id])).rows[0].s;
+    expect(wait).toBeGreaterThan(30);
+  });
+
+  it("gives up after the interruption cap with one notice per task kind, which a later success resolves", async () => {
+    await db.query(`UPDATE system_settings SET value = '2' WHERE key = 'max_lease_expiries'`);
+    const ids = [await newTask("discovery_fetch", null), await newTask("discovery_fetch", null)];
+    for (let round = 0; round < 2; round++) {
+      for (const id of ids) {
+        await ready(id);
+        const c = await claimTask(db, claimOpts({ globalMaxConcurrency: 10 }));
+        expect(c).not.toBeNull();
+        await expire(c!.id);
+      }
+      await recoverExpiredLeases(db);
+    }
+    expect((await db.query(`SELECT status, last_failure_class FROM tasks WHERE id = ANY($1)`, [ids])).rows).toEqual([
+      { status: "failed", last_failure_class: "infrastructure" },
+      { status: "failed", last_failure_class: "infrastructure" },
+    ]);
+    const notices = (await db.query(`SELECT kind, status, dedupe_key FROM human_actions`)).rows;
+    expect(notices).toEqual([{ kind: "system_health", status: "open", dedupe_key: "interrupted:discovery_fetch" }]);
+
+    const later = await newTask("discovery_fetch", null);
+    const c = await claimTask(db, claimOpts());
+    await completeTask(db, { taskId: later, leaseToken: c!.lease_token, execution, output: {}, apply: async () => undefined });
+    expect((await db.query(`SELECT status FROM human_actions`)).rows[0].status).toBe("resolved");
+  });
+
+  it("usage-limit pauses are refunded but capped, so a task cannot defer forever", async () => {
+    await db.query(`UPDATE system_settings SET value = '3' WHERE key = 'max_deferrals'`);
+    const id = await newTask("recruiter_triage", "recruiter");
+    const outcomes: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      await db.query(`UPDATE usage_blocks SET cleared_at = now()`);
+      await ready(id);
+      const c = await claimTask(db, claimOpts());
+      expect(c).not.toBeNull();
+      outcomes.push((await failTask(db, { taskId: id, leaseToken: c!.lease_token, execution, failureKind: "usage_limited", message: "limit", retryAt: null, limitScope: "all" })).status);
+    }
+    expect(outcomes).toEqual(["deferred", "deferred", "failed"]);
+    expect((await db.query(`SELECT status, attempts, deferrals, last_failure_class FROM tasks WHERE id = $1`, [id])).rows[0]).toEqual({
+      status: "failed", attempts: 1, deferrals: 3, last_failure_class: "subscription",
+    });
+  });
+
+  it("records a failure class for every ended attempt", async () => {
+    const cases: Array<[Parameters<typeof failTask>[1]["failureKind"], string, "agent" | "deterministic", string | undefined, string]> = [
+      ["invalid_output", "schema mismatch", "agent", undefined, "validation"],
+      ["failed", "CLI exited with code 1", "agent", undefined, "model"],
+      ["timed_out", "timed out", "agent", undefined, "model"],
+      ["failed", "Could not prepare task input: no candidate", "agent", undefined, "task"],
+      ["failed", "HTTP 500 from source", "deterministic", undefined, "task"],
+      ["failed", "Worker error: boom", "deterministic", "infrastructure", "infrastructure"],
+      ["auth_error", "not logged in", "agent", "model", "subscription"], // a pause cannot be relabelled
+    ];
+    for (const [kind, message, executor, explicit, expected] of cases) {
+      const id = await newTask(executor === "agent" ? "recruiter_triage" : "discovery_fetch", executor === "agent" ? "recruiter" : null);
+      await db.query(`UPDATE usage_blocks SET cleared_at = now()`);
+      const c = await claimTask(db, claimOpts());
+      expect(c?.id).toBe(id);
+      await failTask(db, {
+        taskId: id, leaseToken: c!.lease_token, execution: { ...execution, executor }, failureKind: kind, message, retryAt: null, limitScope: null,
+        ...(explicit ? { failureClass: explicit as "model" } : {}),
+      });
+      const row = (await db.query(`SELECT e.failure_class AS e, t.last_failure_class AS t FROM task_executions e JOIN tasks t ON t.id = e.task_id WHERE e.task_id = $1`, [id])).rows[0];
+      expect([kind, message, row]).toEqual([kind, message, { e: expected, t: expected }]);
+    }
   });
 });

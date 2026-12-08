@@ -25,6 +25,7 @@ export interface SystemSettings {
   status_inquiry_after_days: number;
   max_follow_ups_per_application: number;
   max_lease_expiries: number;
+  max_deferrals: number;
   min_sample_for_rates: number;
 }
 
@@ -53,6 +54,7 @@ export const SETTING_BOUNDS: Record<keyof SystemSettings, [number, number]> = {
   status_inquiry_after_days: [3, 60],
   max_follow_ups_per_application: [0, 5],
   max_lease_expiries: [2, 20],
+  max_deferrals: [2, 50],
   min_sample_for_rates: [3, 100],
 };
 

@@ -167,12 +167,14 @@ describe("live submission", () => {
   it("does not count a lease lost to sleep as a failed attempt", async () => {
     const t = (await db.query(`INSERT INTO tasks (kind, agent_key, input, idempotency_key, max_attempts) VALUES ('employer_research', 'employer_researcher', $1, 'sleep', 1) RETURNING id`, [JSON.stringify({ applicationId: appId })])).rows[0].id;
     for (let i = 0; i < 3; i++) {
+      await db.query(`UPDATE tasks SET not_before = now() WHERE id = $1`, [t]); // step past the interruption backoff
       await claimTask(db, { workerId, kinds: ["employer_research"], leaseSeconds: 60, globalMaxConcurrency: 8, timezone: TZ });
       await db.query(`UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, [t]);
       await recoverExpiredLeases(db);
     }
     expect((await db.query(`SELECT status, attempts, lease_expiries FROM tasks WHERE id = $1`, [t])).rows[0]).toEqual({ status: "queued", attempts: 0, lease_expiries: 3 });
     await db.query(`UPDATE system_settings SET value = '4' WHERE key = 'max_lease_expiries'`);
+    await db.query(`UPDATE tasks SET not_before = now() WHERE id = $1`, [t]);
     await claimTask(db, { workerId, kinds: ["employer_research"], leaseSeconds: 60, globalMaxConcurrency: 8, timezone: TZ });
     await db.query(`UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, [t]);
     await recoverExpiredLeases(db);

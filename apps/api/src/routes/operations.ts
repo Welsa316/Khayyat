@@ -1,5 +1,5 @@
 import { AGENTS } from "@ra/agents";
-import { audit, recordAuthorization, FLAG_DEFAULTS, getFlags, getSettings, isValidFlag, resolveHumanAction, SCORE_WEIGHT_KEYS, SETTING_BOUNDS, withTransaction, type Db, type SystemFlags, type SystemSettings } from "@ra/database";
+import { audit, recordAuthorization, FLAG_DEFAULTS, NOT_COUNTED_STATUSES, getFlags, getSettings, isValidFlag, resolveHumanAction, SCORE_WEIGHT_KEYS, SETTING_BOUNDS, withTransaction, type Db, type SystemFlags, type SystemSettings } from "@ra/database";
 import type {
   AgentDto,
   DailyReportDto,
@@ -143,6 +143,7 @@ async function pipelineOverview(db: Db, timezone: string): Promise<OverviewDto["
     submittedVerified: await n(`SELECT count(*)::int AS n FROM applications WHERE status IN ('submitted','employer_responded','interview_requested','rejected_by_employer','offer_received') AND NOT is_test`),
     submittedUnverified: await n(`SELECT count(*)::int AS n FROM applications WHERE status = 'submission_unverified' AND NOT is_test`),
     agentFailures24h: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed', 'timed_out', 'invalid_output') AND started_at > now() - interval '24 hours'`),
+    interruptions24h: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status = 'interrupted' AND started_at > now() - interval '24 hours'`),
     activity: activity.rows.map((r) => ({
       at: iso(r.created_at)!,
       actor: r.actor,
@@ -341,7 +342,7 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
       `SELECT a.*,
               (SELECT count(*)::int FROM task_executions x WHERE x.agent_key = a.agent_key
                   AND x.started_at >= (date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1)
-                  AND x.status NOT IN ('released', 'usage_limited', 'auth_error')) AS runs_today,
+                  AND x.status NOT IN (${NOT_COUNTED_STATUSES})) AS runs_today,
               (SELECT x.started_at FROM task_executions x WHERE x.agent_key = a.agent_key ORDER BY x.started_at DESC LIMIT 1) AS last_run_at,
               (SELECT x.status FROM task_executions x WHERE x.agent_key = a.agent_key ORDER BY x.started_at DESC LIMIT 1) AS last_run_status,
               (SELECT jsonb_build_object('taskId', t.id, 'kind', t.kind, 'model', x.model_requested, 'startedAt', x.started_at, 'applicationId', t.application_id)
@@ -350,7 +351,8 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
               (SELECT jsonb_build_object('message', left(x.error_message, 500), 'at', x.finished_at) FROM task_executions x
                 WHERE x.agent_key = a.agent_key AND x.status IN ('failed', 'timed_out', 'invalid_output', 'auth_error') ORDER BY x.started_at DESC LIMIT 1) AS last_error,
               (SELECT avg(x.duration_ms)::int FROM task_executions x WHERE x.agent_key = a.agent_key AND x.status = 'succeeded' AND x.started_at > now() - interval '7 days') AS avg_duration,
-              (SELECT count(*)::int FROM task_executions x WHERE x.agent_key = a.agent_key AND x.status IN ('failed', 'timed_out', 'invalid_output') AND x.started_at > now() - interval '7 days') AS failures_7d
+              (SELECT count(*)::int FROM task_executions x WHERE x.agent_key = a.agent_key AND x.status IN ('failed', 'timed_out', 'invalid_output') AND x.started_at > now() - interval '7 days') AS failures_7d,
+              (SELECT count(*)::int FROM task_executions x WHERE x.agent_key = a.agent_key AND x.status = 'interrupted' AND x.started_at > now() - interval '7 days') AS interruptions_7d
          FROM agent_configs a ORDER BY a.phase, a.group_key, a.display_name`,
       [timezone],
     );
@@ -367,6 +369,7 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
         lastError: a.last_error?.message ? { message: a.last_error.message, at: iso(a.last_error.at) ?? "" } : null,
         avgDurationMs7d: a.avg_duration ?? null,
         failures7d: a.failures_7d ?? 0,
+        interruptions7d: a.interruptions_7d ?? 0,
       };
     });
     res.json({ items });

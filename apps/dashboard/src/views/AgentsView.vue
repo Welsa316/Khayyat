@@ -118,6 +118,7 @@ async function toggle(agent: AgentDto) {
             </div>
             <div><dt class="label">Avg runtime, 7d</dt><dd class="num mt-0.5 text-ink">{{ agent.avgDurationMs7d == null ? "No runs" : duration(agent.avgDurationMs7d) }}</dd></div>
             <div><dt class="label">Failures, 7d</dt><dd class="num mt-0.5" :class="agent.failures7d ? 'text-danger' : 'text-ink'">{{ agent.failures7d }}</dd></div>
+            <div><dt class="label">Interrupted, 7d</dt><dd class="num mt-0.5 text-ink">{{ agent.interruptions7d }}</dd></div>
             <div class="col-span-2 min-w-0"><dt class="label">Escalation model</dt><dd class="num mt-0.5 truncate text-ink">{{ agent.escalationModel ?? "None" }}</dd></div>
             <div v-if="agent.lastError" class="col-span-2 min-w-0 sm:col-span-4">
               <dt class="label">Last error, {{ relative(agent.lastError.at) }}</dt>

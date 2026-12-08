@@ -23,7 +23,7 @@ async function runNow() {
 
 const EMPTY_LINE: PipelineOverviewDto = {
   discoveredToday: 0, qualifiedToday: 0, documentsGenerated24h: 0, packagesPassedQa24h: 0, applicationsInPreparation: 0,
-  applicationsReady: 0, applicationsBlocked: 0, submittedVerified: 0, submittedUnverified: 0, agentFailures24h: 0, activity: [],
+  applicationsReady: 0, applicationsBlocked: 0, submittedVerified: 0, submittedUnverified: 0, agentFailures24h: 0, interruptions24h: 0, activity: [],
 };
 const line = computed(() => data.value?.pipeline ?? EMPTY_LINE);
 
@@ -91,7 +91,8 @@ const funnel = computed(() => {
           <StatBlock label="Ready to submit" :value="count(line.applicationsReady)" hint="waiting on you" to="/pipeline" :tone="line.applicationsReady ? 'ok' : 'neutral'" />
           <StatBlock label="Blocked" :value="count(line.applicationsBlocked)" hint="need a decision" to="/actions" :tone="line.applicationsBlocked ? 'warn' : 'neutral'" />
           <StatBlock label="Submitted" :value="count(line.submittedVerified)" :hint="`verified · ${count(line.submittedUnverified)} unverified`" to="/pipeline" />
-          <StatBlock label="Agent failures, 24h" :value="count(line.agentFailures24h)" hint="tasks that gave up" to="/activity" :tone="line.agentFailures24h ? 'danger' : 'neutral'" />
+          <StatBlock label="Agent failures, 24h" :value="count(line.agentFailures24h)" hint="model, output or task errors" to="/activity" :tone="line.agentFailures24h ? 'danger' : 'neutral'" />
+          <StatBlock label="Runs interrupted, 24h" :value="count(line.interruptions24h)" hint="Mac slept or restarted mid-run" to="/system" :tone="line.interruptions24h ? 'warn' : 'neutral'" />
         </div>
         <section class="card p-5" aria-labelledby="recent-h">
           <h3 id="recent-h" class="text-[14px] font-semibold">Recent activity</h3>

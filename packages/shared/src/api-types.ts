@@ -240,7 +240,10 @@ export interface AgentDto {
   currentTask: { taskId: string; kind: string; model: string | null; startedAt: string | null; applicationId: string | null } | null;
   lastError: { message: string; at: string } | null;
   avgDurationMs7d: number | null;
+  /** Real failures: model, validation or task errors. Interruptions are counted apart. */
   failures7d: number;
+  /** Runs cut off by sleep, restart or a lost lease. */
+  interruptions7d: number;
 }
 
 export interface ScheduleDto {
@@ -627,6 +630,7 @@ export interface PipelineOverviewDto {
   submittedVerified: number;
   submittedUnverified: number;
   agentFailures24h: number;
+  interruptions24h: number;
   activity: { at: string; actor: string; label: string; applicationId: string | null }[];
 }
 

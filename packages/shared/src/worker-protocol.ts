@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FAILURE_KINDS, TASK_KINDS } from "./constants.js";
+import { FAILURE_CLASSES, FAILURE_KINDS, TASK_KINDS } from "./constants.js";
 
 // HTTP contract between the Railway API and the local Mac worker.
 
@@ -89,6 +89,8 @@ export const failRequestSchema = z.object({
   retryAt: z.string().nullable(),
   /** For usage_limited: 'all' or 'model:<family>'. */
   limitScope: z.string().nullable(),
+  /** Optional: the reporter's own classification. Derived from the kind when absent. */
+  failureClass: z.enum(FAILURE_CLASSES).optional(),
 });
 export type FailRequest = z.infer<typeof failRequestSchema>;
 

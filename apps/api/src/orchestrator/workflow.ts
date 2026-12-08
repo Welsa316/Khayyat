@@ -342,7 +342,7 @@ export async function failStalledWorkflows(db: Db): Promise<number> {
     );
     for (const run of rows) {
       await client.query(
-        `UPDATE task_executions SET status = 'failed', finished_at = now(), error_message = 'Cancelled: workflow stalled'
+        `UPDATE task_executions SET status = 'cancelled', failure_class = 'infrastructure', finished_at = now(), error_message = 'Cancelled: workflow stalled'
           WHERE status = 'running'
             AND id IN (SELECT lease_execution_id FROM tasks WHERE workflow_run_id = $1 AND status = 'leased')`,
         [run.id],

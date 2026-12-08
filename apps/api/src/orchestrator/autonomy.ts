@@ -524,6 +524,7 @@ export async function hydrateWeeklyReview(db: Queryable, timezone: string, now =
     rejections: await n(`SELECT count(*)::int AS n FROM communications WHERE classification = 'rejection' AND ${REAL_APP("application_id")} AND created_at ${window}`),
     agent_runs: await n(`SELECT count(*)::int AS n FROM task_executions WHERE executor = 'agent' AND started_at >= $1::date AND started_at < $1::date + 7`),
     agent_failures: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed','timed_out','invalid_output') AND started_at >= $1::date AND started_at < $1::date + 7`),
+    runs_interrupted: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status = 'interrupted' AND started_at >= $1::date AND started_at < $1::date + 7`),
   };
   const breakdown = async (sql: string) =>
     (await db.query<{ key: string; counts: Record<string, number> }>(sql, [start])).rows.map((r) => ({ key: r.key ?? "unknown", counts: r.counts }));
