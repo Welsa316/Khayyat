@@ -514,6 +514,9 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
       await db.query(`UPDATE system_settings SET value = $2::jsonb WHERE key = $1`, [key, JSON.stringify(value)]);
     }
     await audit(db, { actorType: "user", action: "settings.updated", details: { ...body, ...flags } });
+    if ("mcp_enabled" in flags) {
+      await recordAuthorization(db, { action: "mcp_enabled", scope: "global", decision: flags.mcp_enabled ? "granted" : "revoked", grantedBy: "walid" });
+    }
     if ("allow_fable_unattended" in flags) {
       await recordAuthorization(db, { action: "allow_fable_unattended", scope: "global", decision: flags.allow_fable_unattended ? "granted" : "revoked", grantedBy: "walid" });
     }

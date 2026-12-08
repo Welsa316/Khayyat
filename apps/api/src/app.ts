@@ -16,6 +16,8 @@ import { jobsRouter } from "./routes/jobs.js";
 import { operationsRouter } from "./routes/operations.js";
 import { watchlistRouter } from "./routes/watchlist.js";
 import { workerRouter } from "./routes/worker.js";
+import { executorsRouter } from "./routes/executors.js";
+import { mcpRouter } from "./mcp/router.js";
 
 export const VERSION = "0.1.0";
 
@@ -42,6 +44,8 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
   // Worker API first: it authenticates the bearer token before parsing its
   // (up to 15 MB) bodies, so unauthenticated clients cannot force big parses.
   app.use("/api/worker", workerRouter(db, orchestrator, config.APP_TIMEZONE));
+  // Remote MCP endpoint and its OAuth server (own parsers, bearer auth).
+  if (config.PUBLIC_URL) app.use(mcpRouter(db, orchestrator, config.APP_TIMEZONE, config.PUBLIC_URL));
   app.use("/api/candidate/import", express.json({ limit: "1mb" }));
   app.use(express.json({ limit: "200kb" }));
 
@@ -91,6 +95,7 @@ export function createApp(db: Db, config: Config, orchestrator: Orchestrator) {
   app.use("/api", user, candidateRouter(db));
   app.use("/api", user, applicationsRouter(db, orchestrator));
   app.use("/api", user, watchlistRouter(db, orchestrator));
+  app.use("/api", user, executorsRouter(db, config.PUBLIC_URL));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found." });
   });

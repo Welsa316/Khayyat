@@ -8,6 +8,8 @@ const schema = z.object({
   ADMIN_PASSWORD_HASH: z.string().startsWith("scrypt$", "ADMIN_PASSWORD_HASH must come from npm run hash-password"),
   APP_TIMEZONE: z.string().default("America/Chicago"),
   DASHBOARD_DIST: z.string().optional(),
+  /** Public https origin of this API (e.g. the Railway URL). Enables the remote MCP endpoint. */
+  PUBLIC_URL: z.string().url().optional(),
   ORCHESTRATOR_TICK_SECONDS: z.coerce.number().int().min(5).max(300).default(15),
 });
 
