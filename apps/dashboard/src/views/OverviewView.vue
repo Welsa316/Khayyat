@@ -23,9 +23,16 @@ async function runNow() {
 
 const EMPTY_LINE: PipelineOverviewDto = {
   discoveredToday: 0, qualifiedToday: 0, documentsGenerated24h: 0, packagesPassedQa24h: 0, applicationsInPreparation: 0,
-  applicationsReady: 0, applicationsBlocked: 0, submittedVerified: 0, submittedUnverified: 0, agentFailures24h: 0, interruptions24h: 0, activity: [],
+  applicationsReady: 0, applicationsBlocked: 0, submittedVerified: 0, submittedUnverified: 0, agentFailures24h: 0, interruptions24h: 0, ladder: { prepared: 0, approved: 0, attempted: 0, submitted: 0, confirmed: 0 }, activity: [],
 };
 const line = computed(() => data.value?.pipeline ?? EMPTY_LINE);
+const ladderSteps = [
+  { key: "prepared", label: "Prepared", hint: "documents passed QA; ready to submit" },
+  { key: "approved", label: "Approved", hint: "you approved that submission" },
+  { key: "attempted", label: "Attempted", hint: "an assisted submission started" },
+  { key: "submitted", label: "Submitted", hint: "recorded as sent, confirmed or not" },
+  { key: "confirmed", label: "Confirmed", hint: "proof: confirmation page or email" },
+] as const;
 
 const funnel = computed(() => {
   const f = data.value?.funnel7d;
@@ -91,9 +98,27 @@ const funnel = computed(() => {
           <StatBlock label="Ready to submit" :value="count(line.applicationsReady)" hint="waiting on you" to="/pipeline" :tone="line.applicationsReady ? 'ok' : 'neutral'" />
           <StatBlock label="Blocked" :value="count(line.applicationsBlocked)" hint="need a decision" to="/actions" :tone="line.applicationsBlocked ? 'warn' : 'neutral'" />
           <StatBlock label="Submitted" :value="count(line.submittedVerified)" :hint="`verified · ${count(line.submittedUnverified)} unverified`" to="/pipeline" />
-          <StatBlock label="Agent failures, 24h" :value="count(line.agentFailures24h)" hint="model, output or task errors" to="/activity" :tone="line.agentFailures24h ? 'danger' : 'neutral'" />
-          <StatBlock label="Runs interrupted, 24h" :value="count(line.interruptions24h)" hint="Mac slept or restarted mid-run" to="/system" :tone="line.interruptions24h ? 'warn' : 'neutral'" />
+          <StatBlock label="Agent failures, 24h" :value="count(line.agentFailures24h)" hint="real errors only" to="/activity" :tone="line.agentFailures24h ? 'danger' : 'neutral'" />
+          <StatBlock label="Runs interrupted, 24h" :value="count(line.interruptions24h)" hint="sleep or restart" to="/system" :tone="line.interruptions24h ? 'warn' : 'neutral'" />
         </div>
+        <div class="flex flex-col gap-6">
+        <section class="card p-5" aria-labelledby="ladder-h">
+          <h3 id="ladder-h" class="text-[14px] font-semibold">Applications, all time</h3>
+          <p class="mt-1 text-[12px] text-ink-3">Each step counted on its own. A hand submission counts as submitted without an approval or attempt.</p>
+          <ol class="mt-3 hidden grid-cols-5 gap-2 text-center sm:grid">
+            <li v-for="step in ladderSteps" :key="step.key" class="rounded-md border border-line px-1 py-2">
+              <p class="num text-[20px] leading-none text-ink">{{ line.ladder[step.key] }}</p>
+              <p class="mt-1.5 text-[12px] font-medium text-ink-2">{{ step.label }}</p>
+            </li>
+          </ol>
+          <dl class="mt-3 grid gap-1 text-[12px] text-ink-3">
+            <div v-for="step in ladderSteps" :key="`${step.key}-d`" class="flex items-baseline gap-2">
+              <dt class="w-20 shrink-0 font-medium text-ink-2">{{ step.label }}</dt>
+              <dd class="num w-6 shrink-0 text-right text-[14px] text-ink sm:hidden">{{ line.ladder[step.key] }}</dd>
+              <dd class="min-w-0">{{ step.hint }}</dd>
+            </div>
+          </dl>
+        </section>
         <section class="card p-5" aria-labelledby="recent-h">
           <h3 id="recent-h" class="text-[14px] font-semibold">Recent activity</h3>
           <p v-if="!line.activity.length" class="mt-3 text-[13px] text-ink-3">No application activity yet. Qualified roles start moving here after the next discovery run.</p>
@@ -105,6 +130,7 @@ const funnel = computed(() => {
             </li>
           </ol>
         </section>
+        </div>
       </div>
     </section>
 

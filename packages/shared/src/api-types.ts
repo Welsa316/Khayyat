@@ -619,6 +619,15 @@ export interface CommunicationDto {
   occurredAt: string;
 }
 
+/** Real applications at each step toward a confirmed submission (each counted independently). */
+export interface SubmissionLadderDto {
+  prepared: number;
+  approved: number;
+  attempted: number;
+  submitted: number;
+  confirmed: number;
+}
+
 export interface PipelineOverviewDto {
   discoveredToday: number;
   qualifiedToday: number;
@@ -631,6 +640,7 @@ export interface PipelineOverviewDto {
   submittedUnverified: number;
   agentFailures24h: number;
   interruptions24h: number;
+  ladder: SubmissionLadderDto;
   activity: { at: string; actor: string; label: string; applicationId: string | null }[];
 }
 

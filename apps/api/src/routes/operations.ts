@@ -14,6 +14,7 @@ import type {
   TaskDto,
 } from "@ra/shared/api-types";
 import { Router } from "express";
+import { submissionLadder } from "../orchestrator/funnel.js";
 import { z } from "zod";
 import type { Orchestrator } from "../orchestrator/loop.js";
 import { nextRunAt, validateCron } from "../orchestrator/scheduler.js";
@@ -143,6 +144,7 @@ async function pipelineOverview(db: Db, timezone: string): Promise<OverviewDto["
     submittedVerified: await n(`SELECT count(*)::int AS n FROM applications WHERE status IN ('submitted','employer_responded','interview_requested','rejected_by_employer','offer_received') AND NOT is_test`),
     submittedUnverified: await n(`SELECT count(*)::int AS n FROM applications WHERE status = 'submission_unverified' AND NOT is_test`),
     agentFailures24h: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status IN ('failed', 'timed_out', 'invalid_output') AND started_at > now() - interval '24 hours'`),
+    ladder: await submissionLadder(db),
     interruptions24h: await n(`SELECT count(*)::int AS n FROM task_executions WHERE status = 'interrupted' AND started_at > now() - interval '24 hours'`),
     activity: activity.rows.map((r) => ({
       at: iso(r.created_at)!,
