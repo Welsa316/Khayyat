@@ -253,3 +253,44 @@ unattended needs confirmation; defer reachable; reject closes the approval;
 evidence closes reconciliation; year-less deadlines; no duplicate review; weekly
 window; test submissions excluded. One check first stayed green (the CAPTCHA
 test hit the early path); a late-CAPTCHA mock mode was added and it now fails.
+
+# Reliability and remote agents (December 2026)
+
+Local test database; production deploy pending (see the end of this section).
+
+## Automated tests: 195 passing
+
+Reliability: interruptions (sleep, restart) recorded as `interrupted`, not
+failed, and kept out of daily limits and failure counts; exponential backoff
+after an interruption; a cap that ends in one self-resolving notice per task
+kind; a deferral cap; the failure-class table; migration 006 reclassifying
+historical lease expiries and resolving their notices while keeping the
+records. The application ladder (prepared, approved, attempted, submitted,
+confirmed).
+
+Remote MCP, over real HTTP with the official SDK client: registration,
+authorization, consent, PKCE token exchange, tool listing, claim and complete a
+triage task (applied exactly as the worker's would be), invalid output rejected
+as a validation failure, allowlist enforced, another executor's lease refused
+(complete, renew and fail), the remote-access switch and revocation cutting
+tokens, authorization refused while off, single-use codes, refresh rotation and
+replay revocation, client secret required, foreign resource refused at
+authorization and at exchange, unapproved redirect URIs refused, proposals
+filed rather than acted on, remote agents never shown as the Mac worker.
+
+### Mutation checks
+
+Reliability and ladder: 14 of 14 failed when the protection was removed.
+Remote MCP: 12 of 12. Three first stayed green because a second layer caught
+the fault (the queue's own lease check, the exchange-time resource check, the
+service's output validation); the tests were changed to exercise each layer on
+its own, and each now fails.
+
+## Not yet tested
+
+- A real Claude or ChatGPT connector against the deployed endpoint. This needs
+  the deploy, `PUBLIC_URL` and the connector added from your account.
+- The Mac worker's offline alert with a remote agent active (same filter as
+  the tested overview and System queries; the alert is hour-gated and has no
+  direct test).
+

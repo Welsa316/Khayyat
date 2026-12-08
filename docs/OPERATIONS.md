@@ -140,6 +140,20 @@ The worker needs Google Chrome and poppler (`brew install poppler`) for PDF
 rendering and checks. For tests and demos, `npm start -w @ra/mock-employer`
 serves the local mock employer on port 4600.
 
+## Remote agents (Claude and ChatGPT connectors)
+
+| Task | How |
+| --- | --- |
+| Enable the endpoint | Set `PUBLIC_URL` on the Railway API service to its public https address, redeploy, then Settings → **Accept remote agents** |
+| Connect Claude | Claude → Settings → Connectors → Add custom connector, paste the URL from System → Remote agents. Sign-in lands on the consent page; tick the tasks it may run |
+| Connect ChatGPT | Needs a plan with custom MCP write tools (Business, Enterprise or Edu at the time of writing; Pro is read-only). Same URL and consent page |
+| See or revoke a connection | System → Remote agents. Revoking cuts its tokens at once; a task it held returns to the queue when its lease expires |
+| Cut every connection | Settings → turn **Accept remote agents** off |
+| Review proposals | Needs you → "Proposal from …"; proposed job sources appear on the watchlist as proposed and are not watched until you approve them |
+
+Remote agents only take the reasoning tasks you allowlist, so the Mac worker is
+still needed for discovery fetches, documents, browser work and email.
+
 ## Local development
 
 ```sh

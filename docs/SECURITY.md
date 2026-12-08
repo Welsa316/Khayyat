@@ -101,6 +101,32 @@ independent; the last two are settings only Walid can change.
 - Email bodies are untrusted data. Text aimed at an AI is flagged as a security
   concern; nothing in the code acts on message content beyond classification.
 
+## Remote agents (MCP)
+
+- `/mcp` is served only when `PUBLIC_URL` is set, and every token is refused
+  while **Accept remote agents** is off (the default). Switching it either way
+  is written to the authorization log.
+- The tools are narrow: read status and context, claim/renew/complete/fail an
+  approved reasoning task, and propose actions or job sources. There is no tool
+  that submits, browses, sends email, runs queries or changes a setting, policy
+  or permission.
+- Each connection is approved by Walid on `/connect/:id`, which creates an
+  executor with an explicit task allowlist. Only pure-reasoning kinds can be
+  allowlisted; the email-derived ones are opt-in. An external executor can never
+  claim beyond its list, and cannot touch a lease it does not hold.
+- Results go through the same output validation and result application as the
+  Mac worker's. Invalid output is recorded as a validation failure.
+- OAuth: registration only for the Claude and ChatGPT callbacks (and localhost);
+  client secrets, codes and tokens are stored as SHA-256 hashes; PKCE S256;
+  single-use codes; tokens bound to this server's `/mcp` resource; refresh
+  tokens rotate, and replaying a rotated one revokes the whole grant. Access
+  tokens last an hour.
+- The worker API accepts only the local Claude Code worker; a remote agent's
+  executor row cannot authenticate there.
+- What each task sends to the provider is listed on the consent page. Candidate
+  contact details are withheld from the read tools; follow-up drafts (opt-in)
+  include them for the signature.
+
 ## Discovery compliance
 
 Only public, employer-published job-board APIs (Greenhouse Job Board API, Lever
