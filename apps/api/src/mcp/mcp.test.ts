@@ -204,6 +204,20 @@ describe("remote MCP server", () => {
     expect((await dashboard("PATCH", "/settings", { mcp_enabled: "yes" })).status).toBeGreaterThanOrEqual(400);
   });
 
+  it("never presents a remote agent as the Mac worker", async () => {
+    const mac = await insertWorker(db, "mac");
+    await db.query(`UPDATE workers SET last_heartbeat_at = now() - interval '2 hours' WHERE id = $1`, [mac]);
+    const { token } = await connect();
+    const c = await mcp(token!.access_token!); // refreshes the connector's last-seen time
+    await c.listTools();
+    expect(((await dashboard("GET", "/overview")).body.worker as { name: string; online: boolean })).toMatchObject({ name: "mac", online: false });
+    expect(((await dashboard("GET", "/system")).body.workers as { name: string }[]).map((w) => w.name)).toEqual(["mac"]);
+    const listed = (await dashboard("GET", "/executors")).body as { items: { executorType: string }[]; mcpUrl: string };
+    expect(listed.items.map((e) => e.executorType).sort()).toEqual(["claude_code_worker", "mcp_client"]);
+    expect(listed.mcpUrl).toBe(`${base}/mcp`);
+    await c.close();
+  });
+
   it("refuses an authorization request while remote access is off", async () => {
     await db.query(`UPDATE system_settings SET value = 'false' WHERE key = 'mcp_enabled'`);
     const r = await connect();

@@ -648,4 +648,43 @@ export interface FlagsDto {
   browser_prep_requires_approval: boolean;
   allow_fable_unattended: boolean;
   cover_letter_mode: "always" | "when_useful" | "never";
+  mcp_enabled: boolean;
+}
+
+/** A task kind an external agent may be approved for, and what it discloses. */
+export interface ExternalKindDto {
+  kind: string;
+  label: string;
+  disclosure: string;
+  defaultAllowed: boolean;
+}
+
+export interface ExecutorDto {
+  id: string;
+  name: string;
+  executorType: "claude_code_worker" | "mcp_client";
+  provider: string | null;
+  allowedKinds: string[] | null;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+  runs7d: number;
+  succeeded7d: number;
+}
+
+export interface ExecutorsDto {
+  items: ExecutorDto[];
+  kinds: ExternalKindDto[];
+  /** The connector URL to paste into Claude or ChatGPT; null until PUBLIC_URL is set. */
+  mcpUrl: string | null;
+  mcpEnabled: boolean;
+}
+
+export interface ConnectionRequestDto {
+  id: string;
+  clientName: string;
+  redirectHost: string;
+  scopes: string[];
+  expired: boolean;
+  kinds: ExternalKindDto[];
+  existing: { provider: string | null; allowedKinds: string[] | null } | null;
 }

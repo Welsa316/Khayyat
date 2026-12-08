@@ -70,7 +70,7 @@ async function alertOfflineWorker(db: Db): Promise<void> {
   const { rows } = await db.query<{ last: Date | null; hour: number; day: string }>(
     `SELECT max(last_heartbeat_at) AS last, extract(hour FROM now() AT TIME ZONE 'America/Chicago')::int AS hour,
             to_char(now() AT TIME ZONE 'America/Chicago', 'YYYY-MM-DD') AS day
-       FROM workers WHERE revoked_at IS NULL`,
+       FROM workers WHERE revoked_at IS NULL AND executor_type = 'claude_code_worker'`,
   );
   const r = rows[0];
   if (!r?.last || r.hour < 6 || r.hour > 22) return;

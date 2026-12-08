@@ -1,4 +1,4 @@
-import { audit, recordAuthorization, withTransaction, type Db } from "@ra/database";
+import { audit, getFlags, recordAuthorization, withTransaction, type Db } from "@ra/database";
 import { createHash, randomBytes } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
@@ -100,6 +100,8 @@ export function executorsRouter(db: Db, publicUrl: string | undefined): Router {
         runs7d: w.runs_7d, succeeded7d: w.succeeded_7d,
       })),
       kinds: EXTERNAL_TASK_KINDS,
+      mcpUrl: publicUrl ? new URL("/mcp", publicUrl).href : null,
+      mcpEnabled: (await getFlags(db)).mcp_enabled,
     });
   });
 

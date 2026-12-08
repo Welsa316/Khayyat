@@ -18,13 +18,13 @@ export interface ExternalKind {
 }
 
 export const EXTERNAL_TASK_KINDS: readonly ExternalKind[] = [
-  { kind: "recruiter_triage", label: "Recruiter triage", disclosure: "job postings and your search preferences", defaultAllowed: true },
+  { kind: "recruiter_triage", label: "Recruiter triage", disclosure: "job postings and a summary of your background: education, work history, strongest skills and projects", defaultAllowed: true },
   { kind: "eligibility_evaluation", label: "Eligibility audit", disclosure: "job postings and your verified candidate facts", defaultAllowed: true },
   { kind: "daily_report", label: "Daily briefing", disclosure: "pipeline counts, shortlist and open actions", defaultAllowed: true },
   { kind: "weekly_review", label: "Weekly review", disclosure: "weekly pipeline metrics", defaultAllowed: true },
   { kind: "interview_prep", label: "Interview preparation", disclosure: "the job, employer research and your verified facts", defaultAllowed: true },
-  { kind: "follow_up_draft", label: "Follow-up drafts", disclosure: "application history and recruiter correspondence", defaultAllowed: false },
-  { kind: "communication_classification", label: "Email classification", disclosure: "the text of recruiting emails you received", defaultAllowed: false },
+  { kind: "follow_up_draft", label: "Follow-up drafts", disclosure: "application history, recruiter correspondence and your contact details for the signature", defaultAllowed: false },
+  { kind: "communication_classification", label: "Email classification", disclosure: "the sender, subject and text of recruiting emails you received", defaultAllowed: false },
 ];
 
 const EXTERNAL = new Set<string>(EXTERNAL_TASK_KINDS.map((k) => k.kind));

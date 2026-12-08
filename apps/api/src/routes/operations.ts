@@ -163,7 +163,7 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
   router.get("/overview", async (_req, res) => {
     const settings = await getSettings(db);
     const [workers, lastRun, report, failures, schedules] = await Promise.all([
-      db.query(`SELECT * FROM workers WHERE revoked_at IS NULL ORDER BY last_heartbeat_at DESC NULLS LAST LIMIT 1`),
+      db.query(`SELECT * FROM workers WHERE revoked_at IS NULL AND executor_type = 'claude_code_worker' ORDER BY last_heartbeat_at DESC NULLS LAST LIMIT 1`),
       db.query(`${WORKFLOW_RUN_SQL} ORDER BY w.created_at DESC LIMIT 1`),
       db.query(`SELECT * FROM daily_reports ORDER BY created_at DESC LIMIT 1`),
       db.query(
@@ -660,7 +660,7 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
   router.get("/system", async (_req, res) => {
     const settings = await getSettings(db);
     const [workers, queue, migrations, audits, candidate] = await Promise.all([
-      db.query(`SELECT * FROM workers WHERE revoked_at IS NULL ORDER BY name`),
+      db.query(`SELECT * FROM workers WHERE revoked_at IS NULL AND executor_type = 'claude_code_worker' ORDER BY name`),
       db.query(`SELECT status, count(*)::int AS n FROM tasks WHERE status IN ('queued', 'leased', 'deferred') GROUP BY status`),
       db.query(`SELECT name FROM schema_migrations ORDER BY name`),
       db.query(`SELECT occurred_at, actor_type, action, entity_type, entity_id FROM audit_log ORDER BY id DESC LIMIT 25`),
