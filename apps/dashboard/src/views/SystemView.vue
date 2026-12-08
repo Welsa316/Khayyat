@@ -1,14 +1,45 @@
 <script setup lang="ts">
-import type { SystemDto } from "@ra/shared/api-types";
+import type { ExecutorDto, ExecutorsDto, SystemDto } from "@ra/shared/api-types";
+import { computed, ref } from "vue";
+import ConfirmDialog from "../components/ConfirmDialog.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
 import PageHeader from "../components/PageHeader.vue";
 import SkeletonRows from "../components/SkeletonRows.vue";
 import UiPill from "../components/UiPill.vue";
 import { api } from "../lib/api";
 import { dateTime, relative } from "../lib/format";
-import { useAsync } from "../lib/use-async";
+import { useAction, useAsync } from "../lib/use-async";
 
 const { data, error, loading, reload } = useAsync(() => api.get<SystemDto>("/system"), { refreshMs: 15_000 });
+
+// External agents connected over MCP (the Mac worker is listed above).
+const executors = useAsync(() => api.get<ExecutorsDto>("/executors"), { refreshMs: 60_000 });
+const external = computed(() => (executors.data.value?.items ?? []).filter((e) => e.executorType === "mcp_client"));
+const kindLabel = (k: string) => executors.data.value?.kinds.find((x) => x.kind === k)?.label ?? k.replace(/_/g, " ");
+const PROVIDERS: Record<string, string> = { anthropic: "Claude", openai: "ChatGPT", other: "Other" };
+
+const copied = ref(false);
+async function copyUrl(url: string) {
+  try {
+    await navigator.clipboard.writeText(url);
+    copied.value = true;
+    setTimeout(() => (copied.value = false), 2000);
+  } catch {
+    copied.value = false;
+  }
+}
+
+const revoking = ref<ExecutorDto | null>(null);
+const revokeAction = useAction();
+async function revoke() {
+  const target = revoking.value;
+  if (!target) return;
+  const ok = await revokeAction.run(() => api.post(`/executors/${target.id}/revoke`));
+  if (ok !== undefined) {
+    revoking.value = null;
+    await executors.reload(true);
+  }
+}
 </script>
 
 <template>
@@ -67,6 +98,50 @@ const { data, error, loading, reload } = useAsync(() => api.get<SystemDto>("/sys
       </section>
     </div>
 
+    <section class="card mt-6 p-5" aria-labelledby="agents-h">
+      <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div class="min-w-0">
+          <h2 id="agents-h" class="text-[15px] font-semibold">Remote agents</h2>
+          <p class="mt-0.5 text-[12.5px] leading-relaxed text-ink-3">Claude or ChatGPT connectors that can run the reasoning tasks you approved for them. Their results pass the same checks as the Mac worker's.</p>
+        </div>
+        <UiPill v-if="executors.data.value" :tone="executors.data.value.mcpEnabled ? 'ok' : 'neutral'">{{ executors.data.value.mcpEnabled ? "accepting connections" : "switched off" }}</UiPill>
+      </div>
+      <ErrorBanner :message="executors.error.value" class="mt-3" @retry="executors.reload()" />
+      <template v-if="executors.data.value">
+        <div v-if="executors.data.value.mcpUrl" class="mt-4">
+          <p class="label">Connector URL</p>
+          <div class="mt-1.5 flex flex-wrap items-center gap-2">
+            <code class="num min-w-0 break-all rounded-lg bg-surface-2 px-3 py-2 text-[12.5px]">{{ executors.data.value.mcpUrl }}</code>
+            <button type="button" class="btn" @click="copyUrl(executors.data.value.mcpUrl)">{{ copied ? "Copied" : "Copy" }}</button>
+          </div>
+          <p class="mt-2 text-[12.5px] leading-relaxed text-ink-3">
+            Add it as a custom connector in Claude or ChatGPT. You approve each connection here and choose which tasks it may run.
+            <template v-if="!executors.data.value.mcpEnabled"> Switch on <RouterLink to="/settings" class="font-medium text-accent hover:underline">Accept remote agents</RouterLink> first.</template>
+          </p>
+        </div>
+        <p v-else class="mt-4 text-[13px] text-ink-2">Set <code class="num rounded bg-surface-2 px-1">PUBLIC_URL</code> on the Railway API service to its public https address to serve the connector endpoint.</p>
+
+        <p v-if="!external.length" class="mt-4 text-[13px] text-ink-2">No remote agent has been connected.</p>
+        <ul v-else class="mt-4 space-y-3">
+          <li v-for="e in external" :key="e.id" class="rounded-lg border border-line p-3 text-[13px]" :class="e.revokedAt ? 'opacity-70' : ''">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="min-w-0 break-words font-medium">{{ e.name }} <span class="font-normal text-ink-3">· {{ PROVIDERS[e.provider ?? ""] ?? "Unknown provider" }}</span></p>
+              <div class="flex items-center gap-2">
+                <UiPill :tone="e.revokedAt ? 'neutral' : 'ok'">{{ e.revokedAt ? "revoked" : "approved" }}</UiPill>
+                <button v-if="!e.revokedAt" type="button" class="btn" @click="revoking = e">Revoke</button>
+              </div>
+            </div>
+            <dl class="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12.5px]">
+              <dt class="text-ink-3">May run</dt><dd>{{ e.allowedKinds?.length ? e.allowedKinds.map(kindLabel).join(", ") : "nothing" }}</dd>
+              <dt class="text-ink-3">Last seen</dt><dd>{{ e.lastSeenAt ? relative(e.lastSeenAt) : "never" }}</dd>
+              <dt class="text-ink-3">Runs, 7d</dt><dd class="num">{{ e.succeeded7d }} succeeded of {{ e.runs7d }}</dd>
+              <template v-if="e.revokedAt"><dt class="text-ink-3">Revoked</dt><dd>{{ dateTime(e.revokedAt) }}</dd></template>
+            </dl>
+          </li>
+        </ul>
+      </template>
+    </section>
+
     <section class="card mt-6 overflow-x-auto" aria-labelledby="a-h">
       <h2 id="a-h" class="px-4 pt-4 text-[15px] font-semibold">Audit log</h2>
       <table class="table mt-2">
@@ -82,4 +157,18 @@ const { data, error, loading, reload } = useAsync(() => api.get<SystemDto>("/sys
       </table>
     </section>
   </template>
+
+  <ConfirmDialog
+    :open="revoking !== null"
+    :title="`Revoke ${revoking?.name ?? 'this agent'}?`"
+    confirm-label="Revoke access"
+    tone="danger"
+    :pending="revokeAction.pending.value"
+    :error="revokeAction.error.value"
+    @confirm="revoke"
+    @cancel="revoking = null"
+  >
+    <p>Its tokens stop working immediately. A task it is holding returns to the queue when the lease runs out, so nothing is lost.</p>
+    <p class="text-[12.5px] text-ink-3">To use it again, reconnect it from Claude or ChatGPT and approve it here. The change is recorded in the authorization log.</p>
+  </ConfirmDialog>
 </template>

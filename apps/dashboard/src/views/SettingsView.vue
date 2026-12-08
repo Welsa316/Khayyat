@@ -139,6 +139,17 @@ const COVER_LETTER = [
             <template v-if="settings.data.value.flags.allow_fable_unattended"> This is on now.</template>
           </p>
         </div>
+        <div class="flex items-start justify-between gap-4 py-3">
+          <div class="min-w-0">
+            <p class="text-[13.5px] font-medium">Accept remote agents</p>
+            <p class="mt-0.5 text-[12.5px] leading-relaxed text-ink-3">
+              Lets a Claude or ChatGPT connector you approve claim the reasoning tasks you allow it and propose actions for you to review.
+              Remote agents cannot submit applications, send email, browse or change settings. Turning this off cuts every connection at once.
+              <RouterLink to="/system" class="font-medium text-accent hover:underline">Manage connections</RouterLink>
+            </p>
+          </div>
+          <ToggleSwitch :model-value="settings.data.value.flags.mcp_enabled" label="Accept remote agents" :disabled="flagAction.pending.value" @update:model-value="setFlag('mcp_enabled', $event)" />
+        </div>
       </div>
     </section>
 

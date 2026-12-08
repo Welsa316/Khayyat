@@ -57,6 +57,7 @@ export const router = createRouter({
     { path: "/reports", name: "reports", component: () => import("./views/ReportsView.vue"), meta: { title: "Reports" } },
     { path: "/metrics", name: "metrics", component: () => import("./views/MetricsView.vue"), meta: { title: "Metrics" } },
     { path: "/system", name: "system", component: () => import("./views/SystemView.vue"), meta: { title: "System" } },
+    { path: "/connect/:id", name: "connect", component: () => import("./views/ConnectView.vue"), meta: { title: "Connect a remote agent" } },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 });
