@@ -14,83 +14,55 @@ at raw listing counts.
 
 ## 1. Employer and source discovery agent
 
-### What exists
+### What exists, and what production showed
 
-- `employer_scouting` runs only when started by hand. Each category's recruiter
-  agent suggests up to 20 employers. The worker then detects each employer's
-  board: Greenhouse, Lever, Ashby, SmartRecruiters, Workable, or schema.org
-  `JobPosting` markup on the employer's own careers page.
-- Uniqueness is already enforced: one watchlist row per `normalized_name`, and
-  one discovery source per `(adapter, board_token)`.
-- **A verified board is activated immediately, without approval**
-  (`applyScouting` in `apply-pipeline.ts`). Unverified suggestions wait as
-  `proposed`. This is a reading source, not a submission permission, but it
-  does widen what the agency reads without a human decision. See decision D1
-  below.
-- External agents connected over MCP can propose sources. Those only ever land
-  as `proposed`.
+- `employer_scouting` runs every Monday at 05:30. Each category's recruiter
+  agent suggests up to 20 employers, and the worker tries to verify a public
+  board for each one: Greenhouse, Lever, Ashby, SmartRecruiters, Workable, or
+  schema.org `JobPosting` markup on the employer's own careers page.
+- **In five runs it activated nothing.** All 42 live sources come from the
+  earlier job search. Of the 47 suggestions:
+  - 37 had no careers URL;
+  - 11 were the model's working-out rather than an employer ("Folgers? no -
+    Zatarain's", "Textron? placeholder");
+  - the rest were local employers on platforms the agency can't read.
 
-### What changes
+  The employers you target (hospitals, universities, government, banks,
+  energy) hire through Workday, Taleo, iCIMS and NEOGOV, not the startup ATSs
+  above. **That, not lead generation, is the throughput limit** (decision D4).
+- Only 1 known employer lacks a source, so "employers already known" is not a
+  useful lead source yet. Job-alert emails (section 2) are the factual lead
+  source worth building.
 
-1. **Leads come from facts first, model memory second.** These lead sources are
-   deterministic and free:
-   - Employers named in job-alert emails (section 2) that have no source yet.
-   - Employers already in `employers` (from past applications and imports)
-     whose careers page has no source yet.
-   - Employers that are shortlisted, or close to it, on a board the agency
-     doesn't watch directly.
+### Built (December 15)
 
-   Model suggestions (today's scouting) come after these. They are also the
-   only lead source that can invent a wrong employer.
-2. **Verification stays strict.** A source counts only if it is one of:
-   - an official public job-board endpoint the ATS documents for this purpose;
-   - `JobPosting` markup on the employer's own domain, fetched with the
-     existing robots.txt-respecting fetcher.
+- **Caps on automatic activation** (decision D1 = keep auto-activation):
+  - at most 10 sources switched on automatically per rolling week;
+  - none at all once 400 sources are enabled.
 
-   Never allowed: aggregators whose terms forbid automated access (LinkedIn,
-   Indeed, Glassdoor, ZipRecruiter), anything behind a sign-in, and anything
-   needing a CAPTCHA or headless evasion.
-3. **Yield decides what stays.** The Metrics source table already shows, per
-   source, the in-scope and shortlisted counts from the same cohort. A weekly
-   check then creates one `agent_proposal` human action per source to pause,
-   naming the numbers behind it:
-   - zero in-scope roles over 60 days and at least 8 fetches; or
-   - repeated `not_found`.
-
-   Pausing still needs approval. Repeated fetch failures already raise
-   `source_failing`.
-4. **Bounded and scheduled.** One scheduled run per week, opt-in through the
-   Scheduling page like the other schedules. Each run allows at most 20 new
-   proposals and 10 activations (if D1 keeps auto-activation), plus a hard cap
-   on enabled sources (default 400) above which nothing is activated without
-   approval. It never deletes or rewrites existing rows.
-5. **Measured.** Each run records how many leads it checked, verified, proposed
-   and activated. The funnel's "new vs previously known" split shows whether
-   new sources produce new roles or the same roles again.
+  A verified board over the cap waits as `proposed`, with the reason in its
+  note.
+- **Junk suggestions are dropped.** A name carrying the model's working-out
+  (`?`, "placeholder", "…", "no -") never reaches the watchlist. Checked
+  against all 47 real suggestions: the 11 junk names are rejected and every
+  real employer name passes.
+- **robots.txt is now checked** before reading a careers page during
+  verification. The research fetcher already did this; verification didn't.
+- **An idle-source check runs with the Sunday weekly review.** It needs no
+  model. An enabled source older than 60 days that has listed no in-scope role
+  in 60 days gets one low-priority proposal to pause it. Nothing is paused
+  automatically, and after a dismissal it stays quiet for 90 days.
+- **Each scouting task now reports** suggested, added, activated, capped and
+  rejected-as-implausible counts.
 
 ### Safeguards kept
 
 - **No fabricated qualifications.** Discovery never touches candidate facts.
 - **No submissions.** A source is read-only. Its submission policy stays
   `review_required` through `source_policies`, whatever discovery does.
-- **No prohibited scraping.** See the allowed list in item 2.
+- **No prohibited scraping.** Only documented public board APIs, and job markup on the employer's own site where robots.txt allows reading it.
 - **No duplicates.** The existing unique keys cover employers and boards. Jobs
   already dedupe across sources by canonical key.
-
-### Build steps (when approved)
-
-1. Fact-based lead generators as SQL in the API. These need no model call.
-2. Reuse the worker's existing detection for verification. Add a run kind,
-   `source_discovery`, with one task per batch of leads.
-3. A weekly yield check that creates pause proposals.
-4. Tests:
-   - caps hold;
-   - an unverified lead is never activated;
-   - a lead from a prohibited domain is refused;
-   - a pause proposal names the right source;
-   - re-running a batch creates nothing twice.
-
-   Each test gets a mutation check, as before.
 
 ---
 
@@ -211,16 +183,17 @@ No department brings its own scheduler, queue, credentials store or paid API.
 
 ## Decisions for you
 
-- **D1: Auto-activation of verified boards.** Today a recruiter's verified
-  suggestion starts being read immediately. Choose one:
-  - (a) keep it, under the caps above; or
-  - (b) every new source waits as `proposed` until you approve it.
-
-  My recommendation is (a), because reading a documented public board is
-  low-risk and the caps bound it. Choose (b) if you want every new source in
-  front of you.
+- **D1: decided.** Keep auto-activation, under the caps above.
 - **D2: Alert senders.** Which alert emails you subscribe to, so their parsers
   can be built from real examples. This is only needed after Gmail is
   connected.
-- **D3: Discovery schedule.** Weekly by default. It stays off until you enable
-  it.
+- **D3: decided.** Scouting already runs weekly; nothing new to schedule.
+- **D4: Platforms local employers use.** Workday, Taleo, iCIMS and NEOGOV
+  careers sites have no documented public job API. Reading them would mean
+  calling the endpoints behind their public career sites, which is closer to
+  scraping and needs a check of each platform's terms. I have not built this.
+  Two options:
+  - **USAJOBS**, which has an official, free API (it needs a key you request).
+    It is a clean fit for federal roles.
+  - A per-employer review of whether each careers site publishes
+    `JobPosting` markup, which is already allowed.

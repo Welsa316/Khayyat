@@ -332,3 +332,30 @@ its own, and each now fails.
 - Metrics page, checked in the browser against the local demo database:
   - 1280 px light: no truncated stage labels;
   - 375 px dark: no horizontal overflow (scroll width 375).
+
+## Phase C: source discovery guards (December 15)
+
+- Full suite: **205 passed** across 24 files. Typecheck is clean.
+- `source-discovery.test.ts` (5 tests) runs real scouting tasks through the
+  real validator and writer. It covers:
+  - the weekly activation cap;
+  - the total source cap;
+  - junk names dropped;
+  - unverified suggestions never switched on;
+  - the idle-source proposal: only sources that are both old and idle, with no
+    duplicate, quiet after a dismissal, never pausing by itself, and run by the
+    weekly review.
+- `detect-ats.test.ts` (2 tests) checks that a careers page disallowed by
+  robots.txt is never fetched, and is read when allowed.
+- Mutation checks: **9 of 9 red**:
+  - weekly cap
+  - total cap
+  - name guard
+  - in-scope filter
+  - source age
+  - dismissal memory
+  - name guard wired into scouting
+  - check wired into the weekly review
+  - robots.txt check
+- The name guard was run against all 47 real production suggestions. It
+  rejects 11, all of them junk, and keeps every real employer name.
