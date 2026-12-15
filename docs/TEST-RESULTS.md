@@ -294,3 +294,41 @@ its own, and each now fails.
   the tested overview and System queries; the alert is hour-gated and has no
   direct test).
 
+
+## Phase C: funnel analytics (December 15)
+
+- Full suite: **198 passed** across 22 files (`npx vitest run`). Typecheck is
+  clean across all workspaces.
+- Rejection-reason grouping (`rejection-reasons.test.ts`) is checked against
+  all 128 real production triage reasons:
+  - seniority 98, outside category 20, support queue 6, class year 3,
+    location 1, other 0;
+  - one misfile ("rather than IT support" filed under Location) was found and
+    fixed.
+- Cohort funnel (`funnel.test.ts`, "cohort funnel"): one job stops at each
+  stage, plus a test application, a re-triaged job, an old job and a test
+  fixture. It asserts:
+  - every stage count;
+  - that every in-scope job is accounted for exactly once;
+  - the rejection reasons per stage;
+  - that deferred decisions are excluded from "waiting on you";
+  - that the category and source tables agree with the funnel.
+- Mutation checks: 11 of 11 went red, each against a passing baseline.
+  - The mutations:
+    - test jobs included
+    - test applications included
+    - rejection counted as a reply
+    - rejection counted as an interview
+    - wrong "previously known" window
+    - audits counted for re-triaged jobs
+    - deferred actions counted
+    - unscored audits misfiled
+    - prescreen reason taken from the wrong entry
+    - breakdown counting non-advanced audits
+    - breakdown including test jobs
+  - The first run had two green mutations, "test applications" and "audits of
+    re-triaged jobs", because the test had no fixture for either case. Fixtures
+    were added, and both now fail when broken.
+- Metrics page, checked in the browser against the local demo database:
+  - 1280 px light: no truncated stage labels;
+  - 375 px dark: no horizontal overflow (scroll width 375).
