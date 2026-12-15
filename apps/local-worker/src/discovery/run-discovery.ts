@@ -1,4 +1,4 @@
-import { prescreen, type PrescreenConfig } from "@ra/job-scoring";
+import { prescreen, titleFitsACategory, type PrescreenConfig } from "@ra/job-scoring";
 import { canonicalPostingSchema, type DiscoveryOutput } from "@ra/shared";
 import { z } from "zod";
 import { ADAPTERS, BoardNotFoundError, type SourceRef } from "./adapters.js";
@@ -33,10 +33,15 @@ export async function runDiscovery(input: DiscoveryTaskInput, log: (msg: string)
   for (const source of input.sources as (SourceRef | ExtraSourceRef)[]) {
     if (signal?.aborted) throw new Error("discovery cancelled");
     try {
-      const postings =
+      const fetched =
         source.adapter in ADAPTERS
           ? await ADAPTERS[(source as SourceRef).adapter](source as SourceRef)
-          : await EXTRA_ADAPTERS[(source as ExtraSourceRef).adapter](source as ExtraSourceRef);
+          : await EXTRA_ADAPTERS[(source as ExtraSourceRef).adapter](source as ExtraSourceRef, {
+              wantTitle: (title) => titleFitsACategory(title, input.prescreen),
+            });
+      // A sitemap source fetches only promising pages but lists every open job.
+      const postings = Array.isArray(fetched) ? fetched : fetched.postings;
+      const seen = Array.isArray(fetched) ? postings.map((p) => p.sourceJobId) : fetched.seenSourceJobIds;
       let relevant = 0;
       for (const posting of postings) {
         const result = prescreen(posting, input.prescreen);
@@ -56,12 +61,12 @@ export async function runDiscovery(input: DiscoveryTaskInput, log: (msg: string)
       output.sources.push({
         sourceId: source.sourceId,
         status: "ok",
-        postingCount: postings.length,
+        postingCount: seen.length,
         relevantCount: relevant,
         error: null,
-        seenSourceJobIds: postings.map((p) => p.sourceJobId),
+        seenSourceJobIds: seen,
       });
-      log(`  ${source.displayName}: ${postings.length} postings, ${relevant} in a category`);
+      log(`  ${source.displayName}: ${seen.length} postings${seen.length !== postings.length ? ` (${postings.length} read)` : ""}, ${relevant} in a category`);
     } catch (err) {
       const notFound = err instanceof BoardNotFoundError || (err as { notFound?: boolean }).notFound === true;
       output.sources.push({

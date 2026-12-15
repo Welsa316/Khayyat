@@ -1,7 +1,7 @@
 import { atsFromUrl, normalizeEmployer, type AtsDetection } from "@ra/shared";
 
 export { atsFromUrl };
-import { extractJobPostings } from "../discovery/adapters-extra.js";
+import { extractJobPostings, sitemapJobUrls } from "../discovery/adapters-extra.js";
 import { robotsAllows } from "../research/fetch-pages.js";
 
 // Verifies a scouted employer before it becomes a discovery source. A
@@ -81,6 +81,16 @@ export async function detectAts(s: { employerName: string; careersUrl: string | 
           if (probe) return { ...embedded, verified: true, postingCount: probe.count, note: `Careers page uses ${embedded.adapter}; the board answered with ${probe.count} posting(s).` };
         }
         const markup = extractJobPostings(html);
+        if (!markup.length) {
+          // A careers platform that lists jobs in its sitemap and marks each job page up.
+          const listed = await sitemapJobUrls(new URL(res.url));
+          if (listed.length >= 10) {
+            const sample = await fetch(listed[0]!, { headers: { "User-Agent": USER_AGENT, Accept: "text/html" }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+            if (sample?.ok && extractJobPostings(await sample.text()).length) {
+              return { adapter: "jsonld", boardToken: res.url, verified: true, postingCount: listed.length, note: `Careers site lists ${listed.length} job page(s) in its sitemap, each with schema.org JobPosting markup.` };
+            }
+          }
+        }
         if (markup.length) return { adapter: "jsonld", boardToken: res.url, verified: true, postingCount: markup.length, note: `Careers page publishes ${markup.length} schema.org JobPosting(s).` };
       } else {
         return { adapter: null, boardToken: null, verified: false, postingCount: null, note: `Careers URL returned HTTP ${res.status}.` };

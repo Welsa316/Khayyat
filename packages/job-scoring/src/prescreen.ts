@@ -70,6 +70,11 @@ export function classifyLocation(p: CanonicalPosting, cfg: Pick<PrescreenConfig,
   return "out_of_region";
 }
 
+/** Whether a title could belong to any enabled category (used to decide which pages are worth fetching). */
+export function titleFitsACategory(title: string, cfg: Pick<PrescreenConfig, "categories">): boolean {
+  return pickCategory(title, cfg.categories.filter((c) => c.enabled)) !== null;
+}
+
 function pickCategory(title: string, categories: CategoryRules[]): { category: CategoryRules; term: string } | null {
   let best: { category: CategoryRules; term: string } | null = null;
   for (const category of categories) {

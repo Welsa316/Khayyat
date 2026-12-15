@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { atsFromUrl } from "../scouting/detect-ats.js";
-import { extractJobPostings, parseJobPostingLd, parseSmartRecruitersPosting, parseWorkableJob } from "./adapters-extra.js";
+import { extractJobPostings, fetchJsonLd, parseJobPostingLd, parseSmartRecruitersPosting, parseWorkableJob, sitemapJobUrls, titleFromJobUrl } from "./adapters-extra.js";
 
 describe("SmartRecruiters adapter", () => {
   it("normalizes a posting from the public Posting API", () => {
@@ -73,5 +73,73 @@ describe("ATS detection from a careers URL", () => {
     expect(atsFromUrl("https://careers.smartrecruiters.com/GulfHealth")).toEqual({ adapter: "smartrecruiters", boardToken: "GulfHealth" });
     expect(atsFromUrl("https://apply.workable.com/acme/")).toEqual({ adapter: "workable", boardToken: "acme" });
     expect(atsFromUrl("https://www.acme.com/careers")).toBeNull();
+  });
+});
+
+describe("careers sites that list jobs in their sitemap", () => {
+  const SITE = "https://careers.employer.test";
+  const jobUrl = (slug: string, id: number) => `${SITE}/job/new-orleans/${slug}/47519/${id}`;
+  const page = (title: string) =>
+    `<html><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "JobPosting", title, datePosted: "2026-12-10", identifier: { value: "REQ-9" }, hiringOrganization: { name: "Employer Health" }, jobLocation: { address: { addressLocality: "New Orleans", addressRegion: "LA", addressCountry: "US" } } })}</script></html>`;
+
+  function serve(opts: { robots?: string; sitemap: string; index?: Record<string, string> }) {
+    const requested: string[] = [];
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.endsWith("/robots.txt")) return new Response(opts.robots ?? "User-agent: *\nDisallow:\n");
+      if (url === `${SITE}/sitemap.xml`) return new Response(opts.sitemap);
+      if (opts.index?.[url]) return new Response(opts.index[url]);
+      if (url.includes("/job/")) return new Response(page(decodeURIComponent(url.split("/")[5]!).replace(/-/g, " ")));
+      return new Response("<html></html>");
+    });
+    return requested;
+  }
+  const urlset = (urls: string[]) => `<?xml version="1.0"?><urlset>${urls.map((u) => `<url><loc>${u}</loc></url>`).join("")}<url><loc>${SITE}/category/nursing/1/2/1</loc></url><url><loc>https://other.test/job/x/it-analyst/1/2</loc></url></urlset>`;
+  const source = { sourceId: "00000000-0000-4000-8000-000000000001", adapter: "jsonld" as const, boardToken: `${SITE}/`, displayName: "Employer Health" };
+  const it_ = (t: string) => /it support|help desk/i.test(t);
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads only the job pages whose titles could fit, and still lists every job as open", async () => {
+    const urls = [...Array.from({ length: 12 }, (_, i) => jobUrl(`registered-nurse-unit-${i}`, 100 + i)), jobUrl("it-support-analyst", 1), jobUrl("help-desk-technician-nights", 2)];
+    const requested = serve({ sitemap: urlset(urls) });
+    const out = (await fetchJsonLd(source, { wantTitle: it_, spacingMs: 0 })) as { postings: { title: string; sourceJobId: string }[]; seenSourceJobIds: string[] };
+    expect(out.postings.map((p) => p.title).sort()).toEqual(["help desk technician nights", "it support analyst"]);
+    // The page URL, not the page's own identifier, is the id the sitemap can confirm next time.
+    expect(out.postings.map((p) => p.sourceJobId).sort()).toEqual([jobUrl("help-desk-technician-nights", 2), jobUrl("it-support-analyst", 1)]);
+    expect(out.seenSourceJobIds.sort()).toEqual([...urls].sort());
+    expect(requested.filter((u) => u.includes("registered-nurse"))).toEqual([]);
+    expect(requested.some((u) => u.startsWith("https://other.test"))).toBe(false);
+  });
+
+  it("follows a sitemap index on the same site", async () => {
+    const urls = Array.from({ length: 11 }, (_, i) => jobUrl(`it-support-analyst-${i}`, i));
+    serve({
+      sitemap: `<sitemapindex><sitemap><loc>${SITE}/sitemap-jobs.xml</loc></sitemap><sitemap><loc>https://other.test/sitemap.xml</loc></sitemap></sitemapindex>`,
+      index: { [`${SITE}/sitemap-jobs.xml`]: urlset(urls) },
+    });
+    expect((await sitemapJobUrls(new URL(SITE))).sort()).toEqual([...urls].sort());
+  });
+
+  it("skips job pages robots.txt disallows", async () => {
+    const urls = Array.from({ length: 11 }, (_, i) => jobUrl(`it-support-analyst-${i}`, i));
+    const requested = serve({ robots: "User-agent: *\nDisallow: /job/\n", sitemap: urlset(urls) });
+    const out = (await fetchJsonLd(source, { wantTitle: it_, spacingMs: 0 })) as { postings: unknown[] };
+    expect(out.postings).toEqual([]);
+    expect(requested.some((u) => u.includes("/job/"))).toBe(false);
+  });
+
+  it("reads at most 60 pages per run", async () => {
+    const urls = Array.from({ length: 80 }, (_, i) => jobUrl(`it-support-analyst-${i}`, i));
+    const requested = serve({ sitemap: urlset(urls) });
+    const out = (await fetchJsonLd(source, { wantTitle: it_, spacingMs: 0 })) as { postings: unknown[]; seenSourceJobIds: string[] };
+    expect(out.postings).toHaveLength(60);
+    expect(requested.filter((u) => u.includes("/job/"))).toHaveLength(60);
+    expect(out.seenSourceJobIds).toHaveLength(80);
+  });
+
+  it("reads a title from the URL slug", () => {
+    expect(titleFromJobUrl("https://careers.ochsner.org/job/slidell/phlebotomist-specimen-processor-smh-ed/47519/101921635568")).toBe("phlebotomist specimen processor smh ed");
   });
 });

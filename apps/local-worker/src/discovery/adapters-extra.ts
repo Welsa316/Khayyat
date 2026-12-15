@@ -249,9 +249,88 @@ async function robotsAllows(url: URL): Promise<boolean> {
   }
 }
 
-export async function fetchJsonLd(source: ExtraSourceRef): Promise<CanonicalPosting[]> {
+// Many large employers host their careers site on a platform that lists every
+// opening in the site's sitemap and marks each job page up with JobPosting.
+// When it does, read the sitemap, fetch only the pages whose titles could fit
+// a category, and report every listed job as still open.
+const JOB_PATH = /\/(job|jobs|careers?|positions?|openings?|requisitions?)\/(?:[^/?#]+\/)*[^/?#]*\d[^/?#]*\/?$/i;
+const SITEMAP_PAGE_LIMIT = 60;
+const PAGE_SPACING_MS = 1_000;
+
+export interface SitemapOptions {
+  /** Only fetch pages whose title (read from the URL) passes this. */
+  wantTitle?: (title: string) => boolean;
+  /** Pause between page requests; tests set 0. */
+  spacingMs?: number;
+}
+
+/** Same-site job page URLs from the site's sitemap (following a sitemap index one level). */
+export async function sitemapJobUrls(site: URL): Promise<string[]> {
+  const first = new URL("/sitemap.xml", site.origin);
+  if (!(await robotsAllows(first))) return [];
+  const read = async (url: URL) => {
+    const res = await get(url.href, "application/xml").catch(() => null);
+    return res?.ok ? (await res.text()).slice(0, 20_000_000) : "";
+  };
+  const locs = (xml: string) => [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => decodeEntities(m[1]!));
+  let xml = await read(first);
+  let urls = locs(xml);
+  if (/<sitemapindex/i.test(xml)) {
+    urls = [];
+    for (const child of locs(xml).slice(0, 5)) {
+      let u: URL;
+      try {
+        u = new URL(child);
+      } catch {
+        continue;
+      }
+      if (u.host !== site.host || !(await robotsAllows(u))) continue;
+      xml = await read(u);
+      urls.push(...locs(xml));
+    }
+  }
+  const jobs = new Set<string>();
+  for (const raw of urls) {
+    try {
+      const u = new URL(raw);
+      if (u.host === site.host && JOB_PATH.test(u.pathname)) jobs.add(`${u.origin}${u.pathname}`);
+    } catch {
+      // not a URL
+    }
+  }
+  return [...jobs].slice(0, 20_000);
+}
+
+/** The words of a job page's URL slug, e.g. "/job/slidell/it-support-analyst/1/2" -> "it support analyst". */
+export function titleFromJobUrl(url: string): string {
+  const segments = new URL(url).pathname.split("/").filter(Boolean);
+  const slug = segments.reduce((best, s) => ((s.match(/[-_]/g)?.length ?? 0) > (best.match(/[-_]/g)?.length ?? 0) ? s : best), "");
+  return decodeURIComponent(slug).replace(/[-_]+/g, " ").trim();
+}
+
+async function fetchFromSitemap(source: ExtraSourceRef, jobUrls: string[], opts: SitemapOptions): Promise<{ postings: CanonicalPosting[]; seenSourceJobIds: string[] }> {
+  const wanted = jobUrls.filter((u) => !opts.wantTitle || opts.wantTitle(titleFromJobUrl(u))).slice(0, SITEMAP_PAGE_LIMIT);
+  const postings: CanonicalPosting[] = [];
+  for (const href of wanted) {
+    const link = new URL(href);
+    if (!(await robotsAllows(link))) continue;
+    const page = await get(href, "text/html").catch(() => null);
+    if (page?.ok) {
+      const ld = extractJobPostings(await page.text())[0];
+      const p = ld ? parseJobPostingLd(ld, href, source.displayName) : null;
+      // The page URL is the id: it is what the sitemap lists, so closed jobs can be detected.
+      if (p) postings.push({ ...p, sourceJobId: href.slice(0, 300), sourceUrl: href });
+    }
+    await new Promise((r) => setTimeout(r, opts.spacingMs ?? PAGE_SPACING_MS));
+  }
+  return { postings, seenSourceJobIds: jobUrls.map((u) => u.slice(0, 300)) };
+}
+
+export async function fetchJsonLd(source: ExtraSourceRef, opts: SitemapOptions = {}): Promise<CanonicalPosting[] | { postings: CanonicalPosting[]; seenSourceJobIds: string[] }> {
   const start = new URL(source.boardToken);
   if (!(await robotsAllows(start))) throw new Error("robots.txt disallows this careers page");
+  const listed = await sitemapJobUrls(start);
+  if (listed.length >= 10) return fetchFromSitemap(source, listed, opts);
   const res = await get(start.href, "text/html");
   if (res.status === 404) throw Object.assign(new Error(`careers page not found (${start.href})`), { notFound: true });
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${start.host}`);
@@ -285,7 +364,10 @@ export async function fetchJsonLd(source: ExtraSourceRef): Promise<CanonicalPost
   return postings;
 }
 
-export const EXTRA_ADAPTERS: Record<ExtraSourceRef["adapter"], (source: ExtraSourceRef) => Promise<CanonicalPosting[]>> = {
+export const EXTRA_ADAPTERS: Record<
+  ExtraSourceRef["adapter"],
+  (source: ExtraSourceRef, opts: SitemapOptions) => Promise<CanonicalPosting[] | { postings: CanonicalPosting[]; seenSourceJobIds: string[] }>
+> = {
   smartrecruiters: fetchSmartRecruiters,
   workable: fetchWorkable,
   jsonld: fetchJsonLd,
