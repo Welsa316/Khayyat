@@ -106,6 +106,23 @@ it needs judgment and all of it must be reliable:
 Inputs stored on tasks are small references (category + job ids); the full agent
 input is assembled at claim time, so agents always see the current truth file.
 
+## Departments
+
+The agency is organised into departments. Recruitment is the only active one.
+Communications, project intelligence, engineering, business development and
+client operations are declared but planned: each owns no task kinds and may
+request no external action.
+
+Each department declares, in `packages/shared/src/departments.ts`:
+- the task kinds it owns;
+- the external actions it may request, each gated as read-only within caps,
+  draft only, or per-action approval;
+- what it may never do.
+
+`createTask` refuses work no active department owns. All departments share
+the same database, queue, worker, approval queue and authorization log. See
+`docs/PHASE-C-DESIGN.md`, section 3.
+
 ## Data model (summary)
 
 Candidate truth (`candidates`, `candidate_source_documents` verbatim + sha256,

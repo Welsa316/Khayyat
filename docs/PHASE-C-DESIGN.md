@@ -143,12 +143,35 @@ same:
 
 No department brings its own scheduler, queue, credentials store or paid API.
 
-### What to add when the first second department starts
+### Prepared (December 15)
 
-1. **A `department` key on task kinds and agent configs.** Recruitment is the
-   first and only one today. The registry in `executors/registry.ts` already
-   describes each task kind, what it shares and who may run it. Adding the
-   department there keeps one source of truth.
+- **`packages/shared/src/departments.ts`** declares the six departments, with
+  recruitment the only active one. For each it records:
+  - the task kinds it owns;
+  - the external actions it may *request*, each with its gate: read-only
+    within caps, draft only, or per-action approval;
+  - what it may never do.
+
+  It is code, so no agent, setting or dashboard action can widen it.
+- **A planned department owns no task kinds and may request nothing.** Its
+  likely first tasks are listed for planning only, and they grant nothing.
+- **The queue enforces it.** `createTask` refuses any task kind that isn't
+  owned by exactly one active department. Every task in the system is created
+  through `createTask`.
+- **Tests:**
+  - every task kind has exactly one department;
+  - only recruitment is active;
+  - planned departments own nothing;
+  - submissions stay behind per-action approval;
+  - the queue refuses unowned work.
+
+  Mutation checks: 4 of 4 red.
+
+### What to add when a second department starts
+
+1. **Move its task kinds into its entry** in `departments.ts` and set it to
+   `active`. That is one reviewed code change, and the queue starts accepting
+   its work.
 2. **Authority defined in code.** Each department declares the external
    actions it may *request*, such as "draft email" or "propose meeting time".
    Every action still needs the same approval path. Agents can't edit this list,
@@ -184,6 +207,7 @@ No department brings its own scheduler, queue, credentials store or paid API.
 ## Decisions for you
 
 - **D1: decided.** Keep auto-activation, under the caps above.
+- **Federal roles: decided.** Not wanted, so there is no USAJOBS source.
 - **D2: Alert senders.** Which alert emails you subscribe to, so their parsers
   can be built from real examples. This is only needed after Gmail is
   connected.
