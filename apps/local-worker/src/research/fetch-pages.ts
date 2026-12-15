@@ -8,7 +8,7 @@ const USER_AGENT = "recruitment-agency-research/1.0 (personal job search; contac
 const MAX_BYTES = 1_500_000;
 const PAGE_TEXT_MAX = 7_000;
 
-async function robotsAllows(url: URL, signal?: AbortSignal): Promise<boolean> {
+export async function robotsAllows(url: URL, signal?: AbortSignal): Promise<boolean> {
   try {
     const res = await fetch(`${url.origin}/robots.txt`, { headers: { "user-agent": USER_AGENT }, signal: AbortSignal.any([AbortSignal.timeout(8_000), ...(signal ? [signal] : [])]) });
     if (!res.ok) return true;

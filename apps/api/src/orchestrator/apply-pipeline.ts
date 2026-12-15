@@ -1,3 +1,4 @@
+import { activationAllowed, isPlausibleEmployerName } from "./source-discovery.js";
 import { createHash } from "node:crypto";
 import {
   blockApplication,
@@ -448,13 +449,26 @@ async function applyScouting(ctx: CompletionContext, out: z.infer<typeof scoutin
   const agent = ctx.task.agent_key;
   let added = 0;
   let activated = 0;
+  let implausible = 0;
+  let capped = 0;
   for (const s of out.suggestions.slice(0, 20)) {
+    if (!isPlausibleEmployerName(s.employerName)) {
+      implausible += 1;
+      continue;
+    }
     const normalized = normalizeEmployer(s.employerName);
     if (!normalized) continue;
     const exists = await ctx.client.query(`SELECT 1 FROM employer_watchlist WHERE normalized_name = $1`, [normalized]);
     if (exists.rows[0]) continue;
     let sourceId: string | null = null;
-    if (s.detection.verified && s.detection.adapter && s.detection.boardToken) {
+    let note = s.detection.note;
+    const verified = Boolean(s.detection.verified && s.detection.adapter && s.detection.boardToken);
+    const allowed = verified ? await activationAllowed(ctx.client) : null;
+    if (allowed && !allowed.ok) {
+      capped += 1;
+      note = `${note} Verified, but not switched on: ${allowed.reason}. Activate it on the Watchlist page to start reading it.`;
+    }
+    if (verified && allowed?.ok) {
       sourceId =
         (
           await ctx.client.query<{ id: string }>(
@@ -470,11 +484,11 @@ async function applyScouting(ctx: CompletionContext, out: z.infer<typeof scoutin
                                        suggested_by_agent, status, detected_adapter, detected_board_token, discovery_source_id, last_checked_at, check_note)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'recruiter_suggested', $9, $10, $11, $12, $13, now(), $14)`,
       [s.employerName.slice(0, 200), normalized, s.careersUrl, s.website, s.sector, [], s.region, s.reason.slice(0, 1000), agent,
-       sourceId ? "active" : s.careersUrl ? "proposed" : "unsupported", s.detection.adapter, s.detection.boardToken, sourceId, s.detection.note.slice(0, 500)],
+       sourceId ? "active" : s.careersUrl || verified ? "proposed" : "unsupported", s.detection.adapter, s.detection.boardToken, sourceId, note.slice(0, 500)],
     );
     added += 1;
   }
-  return { suggested: out.suggestions.length, added, activated };
+  return { suggested: out.suggestions.length, added, activated, capped, implausible };
 }
 
 export async function applyPipelineResult(ctx: CompletionContext, output: unknown): Promise<unknown> {

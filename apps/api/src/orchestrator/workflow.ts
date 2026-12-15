@@ -1,3 +1,4 @@
+import { proposeIdleSourcePauses } from "./source-discovery.js";
 import { AGENTS, RECRUITER_FOR_CATEGORY } from "@ra/agents";
 import { audit, createTask, getSettings, openHumanAction, withTransaction, type Db, type DbClient } from "@ra/database";
 import type { WorkflowKind, WorkflowStage } from "@ra/shared";
@@ -57,6 +58,8 @@ export async function startWorkflowRun(
       return { started: true, workflowRunId: runId };
     }
     if (kind === "weekly_review") {
+      // Deterministic, no model: propose pausing sources that produce nothing in scope.
+      await proposeIdleSourcePauses(client);
       if (await agentEnabled(client, "performance_analyst")) {
         await createTask(client, { workflowRunId: runId, kind: "weekly_review", agentKey: "performance_analyst", priority: 10, idempotencyKey: `${runId}:weekly`, input: {} });
       }

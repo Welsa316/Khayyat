@@ -2,6 +2,7 @@ import { atsFromUrl, normalizeEmployer, type AtsDetection } from "@ra/shared";
 
 export { atsFromUrl };
 import { extractJobPostings } from "../discovery/adapters-extra.js";
+import { robotsAllows } from "../research/fetch-pages.js";
 
 // Verifies a scouted employer before it becomes a discovery source. A
 // recruiter's suggestion is trusted only when a public job board answers for
@@ -67,6 +68,9 @@ export async function detectAts(s: { employerName: string; careersUrl: string | 
   }
   // 2. The careers page embeds an ATS, or carries schema.org job markup.
   if (s.careersUrl && /^https:\/\//.test(s.careersUrl)) {
+    if (!(await robotsAllows(new URL(s.careersUrl)))) {
+      return { adapter: null, boardToken: null, verified: false, postingCount: null, note: "The careers page's robots.txt disallows reading it; kept as a proposal for review." };
+    }
     try {
       const res = await fetch(s.careersUrl, { headers: { "User-Agent": USER_AGENT, Accept: "text/html" }, redirect: "follow", signal: AbortSignal.timeout(15_000) });
       if (res.ok) {
