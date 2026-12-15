@@ -143,3 +143,27 @@ describe("careers sites that list jobs in their sitemap", () => {
     expect(titleFromJobUrl("https://careers.ochsner.org/job/slidell/phlebotomist-specimen-processor-smh-ed/47519/101921635568")).toBe("phlebotomist specimen processor smh ed");
   });
 });
+
+describe("careers URL that redirects to a separate careers site", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads the sitemap of the site it lands on", async () => {
+    const CAREERS = "https://careers.employer.test";
+    const jobs = Array.from({ length: 12 }, (_, i) => `${CAREERS}/job/new-orleans/it-support-analyst-${i}/1/${i}`);
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = String(input);
+      if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow:\n");
+      if (url === "https://www.employer.test/careers") {
+        const r = new Response("<html></html>");
+        Object.defineProperty(r, "url", { value: `${CAREERS}/` });
+        return r;
+      }
+      if (url === `${CAREERS}/sitemap.xml`) return new Response(`<urlset>${jobs.map((j) => `<url><loc>${j}</loc></url>`).join("")}</urlset>`);
+      if (url.includes("/job/")) return new Response(`<script type="application/ld+json">${JSON.stringify({ "@type": "JobPosting", title: "IT Support Analyst", datePosted: "2026-12-10" })}</script>`);
+      return new Response("", { status: 404 });
+    });
+    const out = await fetchJsonLd({ sourceId: "00000000-0000-4000-8000-000000000002", adapter: "jsonld", boardToken: "https://www.employer.test/careers", displayName: "Employer" }, { wantTitle: () => true, spacingMs: 0 });
+    expect(Array.isArray(out)).toBe(false);
+    expect((out as { seenSourceJobIds: string[] }).seenSourceJobIds).toHaveLength(12);
+  });
+});

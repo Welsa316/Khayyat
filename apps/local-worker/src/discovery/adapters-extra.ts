@@ -327,13 +327,16 @@ async function fetchFromSitemap(source: ExtraSourceRef, jobUrls: string[], opts:
 }
 
 export async function fetchJsonLd(source: ExtraSourceRef, opts: SitemapOptions = {}): Promise<CanonicalPosting[] | { postings: CanonicalPosting[]; seenSourceJobIds: string[] }> {
-  const start = new URL(source.boardToken);
-  if (!(await robotsAllows(start))) throw new Error("robots.txt disallows this careers page");
+  const given = new URL(source.boardToken);
+  if (!(await robotsAllows(given))) throw new Error("robots.txt disallows this careers page");
+  const res = await get(given.href, "text/html");
+  if (res.status === 404) throw Object.assign(new Error(`careers page not found (${given.href})`), { notFound: true });
+  if (!res.ok) throw new Error(`HTTP ${res.status} from ${given.host}`);
+  // A company site's /careers often redirects to a separate careers site; read that one.
+  const start = res.url ? new URL(res.url) : given;
+  if (start.host !== given.host && !(await robotsAllows(start))) throw new Error("robots.txt disallows the careers site this page redirects to");
   const listed = await sitemapJobUrls(start);
   if (listed.length >= 10) return fetchFromSitemap(source, listed, opts);
-  const res = await get(start.href, "text/html");
-  if (res.status === 404) throw Object.assign(new Error(`careers page not found (${start.href})`), { notFound: true });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${start.host}`);
   const html = await res.text();
   let postings = extractJobPostings(html).map((ld) => parseJobPostingLd(ld, start.href, source.displayName)).filter((p): p is CanonicalPosting => p !== null);
   if (postings.length === 0) {
