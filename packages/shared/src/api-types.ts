@@ -386,10 +386,32 @@ export interface CategoryDto {
   allowUsRemote: boolean;
 }
 
+export interface ReasonCountDto {
+  key: string;
+  label: string;
+  n: number;
+}
+
+/** The real jobs first seen in the window, followed through every stage. */
+export interface FunnelAnalyticsDto {
+  /** null = all time */
+  days: number | null;
+  listings: { postingsSeen: number; uniqueJobs: number; newJobs: number; previouslyKnown: number | null };
+  stages: {
+    discovered: number; inScope: number; triaged: number; advanced: number; audited: number; shortlisted: number;
+    applications: number; prepared: number; approved: number; attempted: number; submitted: number; confirmed: number;
+    responded: number; interviews: number;
+  };
+  pending: { awaitingTriage: number; awaitingAudit: number };
+  rejections: { prescreen: ReasonCountDto[]; triage: ReasonCountDto[]; audit: ReasonCountDto[] };
+  /** Open decisions right now, not limited to the window. */
+  awaitingYou: { total: number; byGroup: { group: string; n: number }[] };
+}
+
 export interface MetricsDto {
-  days: number;
+  days: number | null;
   snapshots: { date: string; metrics: Record<string, number> }[];
-  funnel: { discovered: number; inScope: number; triaged: number; advanced: number; evaluated: number; shortlisted: number; applications: number; submitted: number };
+  funnel: FunnelAnalyticsDto;
   byCategory: { category: string; inScope: number; evaluated: number; shortlisted: number }[];
   bySource: { source: string; inScope: number; shortlisted: number }[];
   agentUsage: { agentKey: string; agentName: string; runs: number; succeeded: number; failed: number; avgDurationMs: number | null; inputTokens: number; outputTokens: number }[];

@@ -14,7 +14,7 @@ import type {
   TaskDto,
 } from "@ra/shared/api-types";
 import { Router } from "express";
-import { submissionLadder } from "../orchestrator/funnel.js";
+import { cohortBreakdown, funnelAnalytics, submissionLadder } from "../orchestrator/funnel.js";
 import { z } from "zod";
 import type { Orchestrator } from "../orchestrator/loop.js";
 import { nextRunAt, validateCron } from "../orchestrator/scheduler.js";
@@ -579,7 +579,10 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
   });
 
   router.get("/metrics", async (req, res) => {
-    const days = z.coerce.number().int().min(1).max(365).default(30).parse(req.query.days);
+    const window = z.union([z.literal("all"), z.coerce.number().int().min(1).max(365)]).default(30).parse(req.query.days);
+    const allTime = window === "all";
+    // "All time" reaches back further than any data; the funnel takes null.
+    const days = allTime ? 36_500 : window;
     const since = `now() - make_interval(days => $1)`;
     const snapshots = await db.query(
       `SELECT to_char(snapshot_date, 'YYYY-MM-DD') AS date, jsonb_object_agg(metric_key, value) AS metrics
@@ -587,48 +590,11 @@ export function operationsRouter(db: Db, orchestrator: Orchestrator, timezone: s
         GROUP BY snapshot_date ORDER BY snapshot_date`,
       [days],
     );
-    const c = (sql: string) => count(sql, [days]);
     const metrics: MetricsDto = {
-      days,
+      days: allTime ? null : days,
       snapshots: snapshots.rows.map((r) => ({ date: r.date, metrics: r.metrics })),
-      funnel: {
-        discovered: await c(`SELECT count(*)::int AS n FROM jobs WHERE first_seen_at > ${since}`),
-        inScope: await c(`SELECT count(*)::int AS n FROM jobs WHERE first_seen_at > ${since} AND pipeline_status <> 'prescreen_rejected'`),
-        triaged: await c(`SELECT count(DISTINCT job_id)::int AS n FROM job_triage_decisions WHERE created_at > ${since}`),
-        advanced: await c(`SELECT count(DISTINCT job_id)::int AS n FROM job_triage_decisions WHERE decision = 'advance' AND created_at > ${since}`),
-        evaluated: await c(`SELECT count(DISTINCT job_id)::int AS n FROM job_evaluations WHERE created_at > ${since}`),
-        shortlisted: await c(
-          `SELECT count(*)::int AS n FROM job_evaluations ev JOIN jobs j ON j.id = ev.job_id
-            WHERE ev.is_current AND ev.created_at > ${since} AND j.pipeline_status = 'shortlisted'`,
-        ),
-        applications: await c(`SELECT count(*)::int AS n FROM applications WHERE created_at > ${since}`),
-        submitted: await c(`SELECT count(*)::int AS n FROM applications WHERE submitted_at > ${since}`),
-      },
-      byCategory: (
-        await db.query(
-          `SELECT c.label AS category,
-                  count(j.id) FILTER (WHERE j.pipeline_status <> 'prescreen_rejected')::int AS in_scope,
-                  count(ev.id)::int AS evaluated,
-                  count(j.id) FILTER (WHERE j.pipeline_status = 'shortlisted')::int AS shortlisted
-             FROM job_categories c
-             LEFT JOIN jobs j ON j.category_key = c.key AND j.first_seen_at > ${since}
-             LEFT JOIN job_evaluations ev ON ev.job_id = j.id AND ev.is_current
-            GROUP BY c.label, c.sort_order ORDER BY c.sort_order`,
-          [days],
-        )
-      ).rows.map((r) => ({ category: r.category, inScope: r.in_scope, evaluated: r.evaluated, shortlisted: r.shortlisted })),
-      bySource: (
-        await db.query(
-          `SELECT s.display_name AS source,
-                  count(DISTINCT j.id) FILTER (WHERE j.pipeline_status <> 'prescreen_rejected')::int AS in_scope,
-                  count(DISTINCT j.id) FILTER (WHERE j.pipeline_status = 'shortlisted')::int AS shortlisted
-             FROM discovery_sources s JOIN job_postings p ON p.source_id = s.id JOIN jobs j ON j.id = p.job_id
-            WHERE j.first_seen_at > ${since}
-            GROUP BY s.display_name HAVING count(DISTINCT j.id) FILTER (WHERE j.pipeline_status <> 'prescreen_rejected') > 0
-            ORDER BY shortlisted DESC, in_scope DESC LIMIT 15`,
-          [days],
-        )
-      ).rows.map((r) => ({ source: r.source, inScope: r.in_scope, shortlisted: r.shortlisted })),
+      funnel: await funnelAnalytics(db, allTime ? null : days),
+      ...(await cohortBreakdown(db, allTime ? null : days)),
       agentUsage: (
         await db.query(
           `SELECT x.agent_key, a.display_name, count(*)::int AS runs,
