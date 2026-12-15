@@ -1,4 +1,4 @@
-import { classifyFailure, type ExecutionReport, type FailRequest, type FailureClass, type TaskKind } from "@ra/shared";
+import { assertTaskKindRunnable, classifyFailure, type ExecutionReport, type FailRequest, type FailureClass, type TaskKind } from "@ra/shared";
 import { audit, openHumanAction } from "./audit.js";
 import { withTransaction, type Db, type DbClient, type Queryable } from "./pool.js";
 
@@ -39,6 +39,8 @@ export interface NewTask {
 
 /** Insert a task once; repeated calls with the same idempotency key are no-ops. */
 export async function createTask(db: Queryable, task: NewTask): Promise<{ id: string; created: boolean }> {
+  // Only an active department's work can be queued (see @ra/shared departments).
+  assertTaskKindRunnable(task.kind);
   const inserted = await db.query<{ id: string }>(
     `INSERT INTO tasks (workflow_run_id, kind, agent_key, input, idempotency_key, priority, max_attempts, application_id, model_override)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
