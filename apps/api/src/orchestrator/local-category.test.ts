@@ -17,7 +17,7 @@ afterAll(() => db?.end());
 const local = (title: string): CanonicalPosting => ({
   adapter: "jsonld", sourceJobId: title, sourceUrl: "https://careers.employer.test/job/1", applyUrl: null, employerName: "Employer Health",
   title, department: null, locationText: "New Orleans, Louisiana, United States", city: "New Orleans", region: "LA", country: "US",
-  workplaceType: "onsite", remoteScope: null, remoteRestrictions: null, employmentType: "full_time", salary: null,
+  workplaceType: "onsite", remoteScope: "not_remote", remoteRestrictions: null, employmentType: "full_time", salary: null,
   descriptionText: "", postedAt: new Date().toISOString(), sourceUpdatedAt: null, contentHash: "a".repeat(64),
 });
 
